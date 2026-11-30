@@ -7,6 +7,7 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 
 namespace dvtrt {
 
@@ -32,6 +33,15 @@ void WriteAll(const std::filesystem::path& path, const void* data, size_t size) 
 } // namespace
 
 void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const std::string&)>& progress) {
+    // One build at a time per process: NIRE and RIFE building together would
+    // double the builder's GPU memory on an 8 GB card and slow both down.
+    static std::mutex buildMutex;
+    std::unique_lock<std::mutex> buildLock(buildMutex, std::try_to_lock);
+    if (!buildLock.owns_lock()) {
+        if (progress) progress("Waiting for another TensorRT engine build to finish");
+        LOG_INFO("trtbuild", "Waiting for another engine build to finish before building %s", o.engine.string().c_str());
+        buildLock.lock();
+    }
     const auto started = std::chrono::steady_clock::now();
     auto elapsed = [&] {
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -85,10 +95,25 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
         auto* profile = builder->createOptimizationProfile();
         for (const auto& p : o.profiles) {
             using S = nvinfer1::OptProfileSelector;
-            if (!profile->setDimensions(p.input.c_str(), S::kMIN, p.min) ||
-                !profile->setDimensions(p.input.c_str(), S::kOPT, p.opt) ||
-                !profile->setDimensions(p.input.c_str(), S::kMAX, p.max))
-                throw TrtError("Invalid shape profile for input '" + p.input + "'.");
+            // An empty name means the network's first input, for models whose input
+            // isn't called what our own exports call it ("input").
+            const std::string name = p.input.empty() ? std::string(network->getInput(0)->getName()) : p.input;
+            nvinfer1::ITensor* tensor = nullptr;
+            for (int i = 0; i < network->getNbInputs() && !tensor; ++i)
+                if (name == network->getInput(i)->getName()) tensor = network->getInput(i);
+            if (!tensor) throw TrtError("The ONNX model has no input named '" + name + "'.");
+            // Axes the model fixes itself (often the batch) keep the model's value.
+            const nvinfer1::Dims fixed = tensor->getDimensions();
+            auto fit = [&](nvinfer1::Dims d) {
+                for (int k = 0; k < d.nbDims && k < fixed.nbDims; ++k) if (fixed.d[k] >= 0) d.d[k] = fixed.d[k];
+                return d;
+            };
+            if (!profile->setDimensions(name.c_str(), S::kMIN, fit(p.min)) ||
+                !profile->setDimensions(name.c_str(), S::kOPT, fit(p.opt)) ||
+                !profile->setDimensions(name.c_str(), S::kMAX, fit(p.max)))
+                throw TrtError("Invalid shape profile for input '" + name + "'.");
+            LOG_INFO("trtbuild", "  profile applied to '%s': min %s opt %s max %s", name.c_str(),
+                     DimsToString(fit(p.min)).c_str(), DimsToString(fit(p.opt)).c_str(), DimsToString(fit(p.max)).c_str());
         }
         config->addOptimizationProfile(profile);
     }

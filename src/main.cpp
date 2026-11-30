@@ -177,7 +177,7 @@ Settings LoadSettings() {
     // Experimental options persist; the on/off switches deliberately don't,
     // so a misbehaving stage can never trap the app at startup.
     s.nire.enginePath = ReadRegString(L"NireEngine");
-    s.nire.precision = static_cast<int>(LoadDword(L"NirePrecision", 0));
+    s.nire.outputSize = static_cast<int>(LoadDword(L"NireOutputSize", 1));
     s.nire.tileMode = static_cast<int>(LoadDword(L"NireTileMode", 0));
     s.nire.tileSize = static_cast<int>(LoadDword(L"NireTileSize", 512));
     s.nire.tileOverlap = static_cast<int>(LoadDword(L"NireTileOverlap", 32));
@@ -216,7 +216,7 @@ void SaveSettings(const Settings& s) {
     SaveDword(L"FsrUpscaling", s.fsrUpscaling);
     SaveInputSettings(s.input);
     WriteRegString(L"NireEngine", s.nire.enginePath);
-    SaveDword(L"NirePrecision", s.nire.precision);
+    SaveDword(L"NireOutputSize", s.nire.outputSize);
     SaveDword(L"NireTileMode", s.nire.tileMode);
     SaveDword(L"NireTileSize", s.nire.tileSize);
     SaveDword(L"NireTileOverlap", s.nire.tileOverlap);
@@ -483,10 +483,10 @@ private:
     void ApplyExperimental() {
         settings_.nire.Clamp();
         settings_.rife.Clamp();
-        LOG_INFO("exp", "Experimental settings: NIRE %s (engine \"%s\", precision %d, tiles mode %d size %d overlap %d, "
+        LOG_INFO("exp", "Experimental settings: NIRE %s (model \"%s\", output size %d, tiles mode %d size %d overlap %d, "
                  "temporal %d) | RIFE %s (engine \"%s\", backend %d, precision %d, x%d, flow scale %.2f, scene fallback %d)",
                  settings_.nire.enabled ? "ON" : "off", dvlog::Utf8(settings_.nire.enginePath).c_str(),
-                 settings_.nire.precision, settings_.nire.tileMode, settings_.nire.tileSize, settings_.nire.tileOverlap,
+                 settings_.nire.outputSize, settings_.nire.tileMode, settings_.nire.tileSize, settings_.nire.tileOverlap,
                  settings_.nire.temporal ? 1 : 0, settings_.rife.enabled ? "ON" : "off",
                  dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.precision,
                  settings_.rife.multiplier, settings_.rife.flowScale, settings_.rife.sceneChangeFallback ? 1 : 0);

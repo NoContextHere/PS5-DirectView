@@ -10,8 +10,11 @@
 // so with margin >= the model's receptive radius, tiled output equals
 // full-frame output exactly.
 
+#include "NireResample.h"
+
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace nire {
@@ -56,5 +59,58 @@ struct Scale {
     int num = 1, den = 1;
     int Out(int v) const { return v * num / den; }
 };
+
+inline int RoundUp(int v, int multiple) { return multiple <= 1 ? v : (v + multiple - 1) / multiple * multiple; }
+
+inline int Gcd(int a, int b) { while (b) { const int t = a % b; a = b; b = t; } return a < 0 ? -a : a; }
+inline int Lcm(int a, int b) { return a / Gcd(a, b) * b; }
+
+struct Size { int w = 0, h = 0; };
+
+// The output size: the model's native size, or, when that is bigger than the
+// box (e.g. a x2 model on 1440p gives 5120x2880 for a 4K box), the largest
+// size with the same aspect that fits. Never bigger than native.
+inline Size FitWithin(int nativeW, int nativeH, int boxW, int boxH) {
+    if (boxW <= 0 || boxH <= 0 || (nativeW <= boxW && nativeH <= boxH)) return {nativeW, nativeH};
+    const double s = std::min(static_cast<double>(boxW) / nativeW, static_cast<double>(boxH) / nativeH);
+    Size out{static_cast<int>(nativeW * s + 0.5), static_cast<int>(nativeH * s + 0.5)};
+    out.w = std::clamp(out.w, 1, boxW);
+    out.h = std::clamp(out.h, 1, boxH);
+    return out;
+}
+
+// Output pixels whose centres fall inside native pixels [a, b), when a native
+// length `nativeLen` is resampled to `destLen`. Adjacent native ranges give
+// adjacent, non-overlapping output ranges, so tiles still cover every output
+// pixel exactly once after resampling. Integer arithmetic only (no rounding drift).
+inline std::pair<int, int> DestSpan(long long a, long long b, long long nativeLen, long long destLen) {
+    auto first = [&](long long n) { // ceil((n * destLen) / nativeLen - 0.5)
+        const long long num = 2 * n * destLen - nativeLen, den = 2 * nativeLen;
+        const long long q = num >= 0 ? (num + den - 1) / den : -((-num) / den);
+        return static_cast<int>(std::clamp(q, 0LL, destLen));
+    };
+    return {first(a), first(b)};
+}
+
+// One UnpackMap per tile: where its output tensor sits in the native image and
+// which destination pixels it writes (each destination pixel by exactly one tile).
+// `native` is the valid output size (input size x scale, padding excluded).
+inline std::vector<UnpackMap> PlanUnpack(const std::vector<Tile>& tiles, Scale s, Size native, Size dest) {
+    std::vector<UnpackMap> maps;
+    maps.reserve(tiles.size());
+    for (const auto& t : tiles) {
+        UnpackMap m;
+        m.tensorW = s.Out(t.srcW); m.tensorH = s.Out(t.srcH);
+        m.originX = s.Out(t.srcX); m.originY = s.Out(t.srcY);
+        m.nativeW = native.w; m.nativeH = native.h;
+        m.destW = dest.w; m.destH = dest.h;
+        const auto xs = DestSpan(s.Out(t.srcX + t.keepX), s.Out(t.srcX + t.keepX + t.keepW), native.w, dest.w);
+        const auto ys = DestSpan(s.Out(t.srcY + t.keepY), s.Out(t.srcY + t.keepY + t.keepH), native.h, dest.h);
+        m.dstX0 = xs.first; m.dstX1 = xs.second;
+        m.dstY0 = ys.first; m.dstY1 = ys.second;
+        maps.push_back(m);
+    }
+    return maps;
+}
 
 } // namespace nire

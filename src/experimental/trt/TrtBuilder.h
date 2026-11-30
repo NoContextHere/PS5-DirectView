@@ -17,7 +17,7 @@
 namespace dvtrt {
 
 struct ShapeProfile {
-    std::string input;           // ONNX input name
+    std::string input;           // ONNX input name; empty = the model's first input
     nvinfer1::Dims min{}, opt{}, max{};
 };
 
@@ -33,6 +33,7 @@ struct BuildOptions {
 
 // Builds and writes the engine plus its .json sidecar. Blocks for seconds to
 // minutes, so call it off the render thread. `progress` gets short status text.
+// Only one build runs at a time per process; a second caller waits its turn.
 // Throws TrtError on failure.
 void BuildEngineFromOnnx(const BuildOptions& options,
                          const std::function<void(const std::string&)>& progress = {});
