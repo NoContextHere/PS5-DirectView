@@ -1,20 +1,25 @@
-// RIFE v4.26 frame generation stage (DIRECTVIEW_ENABLE_RIFE=ON).
+// RIFE 4.x frame generation stage (DIRECTVIEW_ENABLE_RIFE=ON).
 //
-// Per real frame, on the render thread:
+// Per new picture, on the render thread:
 //   1. Map the current RGB texture, the previous real frame and the output
 //      texture into CUDA (D3D11 interop, no CPU copies).
 //   2. Pack both frames into padded NCHW tensors, run RIFE (TensorRT or ONNX
-//      Runtime CUDA), unpack the t = 0.5 midpoint into the output texture.
-//   3. Present the midpoint now and the real frame half an input interval
-//      later (waitable timer), see RifePacer.h for the rules.
+//      Runtime CUDA), unpack the t = 0.5 frame into the output texture,
+//      keeping still pixels (HUD, text) from the real frames.
+//   3. Present the generated frame and the real frame on the schedule in
+//      RifePacer.h (waitable timer), smooth or low latency.
 // The renderer's own present path (letterbox, sharpen/FSR, UI) is reused for
 // both, so nothing here draws.
+//
+// Models: any RIFE 4.x export with a sidecar (RifeModelInfo.h). Dynamic-size
+// exports get one TensorRT engine per padded capture size, built on this GPU
+// in the background the first time and cached; frames pass through meanwhile.
 
 #include "RifeStage.h"
 
 #include "D3D11CudaInterop.h"
-#include "ImageKernels.h"
 #include "RifeBackend.h"
+#include "RifeDefaultModel.h"
 #include "RifeKernels.h"
 #include "RifeModelInfo.h"
 #include "RifePacer.h"
@@ -26,9 +31,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -60,10 +68,21 @@ std::string ReadText(const std::filesystem::path& p) {
     return ss.str();
 }
 
+std::string Fixed1(double v) {
+    std::ostringstream o;
+    o.precision(1);
+    o << std::fixed << v;
+    return o.str();
+}
+
 // Mean luma difference (0..255) above which two frames count as a scene cut.
 // Fast pans in 30 fps games measured in typical footage stay well below this;
 // tune with real captures (docs/RIFE-FRAME-GENERATION.md).
 constexpr double kSceneCutMeanDiff = 38.0;
+// Still-pixel protection ramp on the largest channel difference (0..255):
+// capture noise stays under ~3 on uncompressed HDMI captures.
+constexpr float kStillLo = 4.0f, kStillHi = 12.0f;
+constexpr double kStatsLogIntervalMs = 30000.0;
 
 // Shared with the background engine-build thread. Kept alive by shared_ptr so
 // destroying the stage mid-build never blocks the UI (TensorRT builds can't
@@ -72,64 +91,87 @@ struct BuildState {
     std::mutex mutex;
     std::string progress;
     std::string error;
+    bool outOfMemory = false;
     std::atomic<bool> done{false};
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
 };
+
+// One build per engine file at a time, process-wide: switching RIFE off and
+// on (or changing a setting that recreates the stage) during a build joins
+// the running build instead of starting a second one into the same file.
+std::shared_ptr<BuildState> JoinOrStartBuild(const std::filesystem::path& engine,
+                                             const std::function<void(std::shared_ptr<BuildState>)>& start) {
+    static std::mutex registryMutex;
+    static std::map<std::filesystem::path, std::weak_ptr<BuildState>> registry;
+    std::lock_guard<std::mutex> lock(registryMutex);
+    if (auto running = registry[engine].lock(); running && !running->done) {
+        LOG_INFO("rife", "Joining the engine build already running for %s", engine.filename().string().c_str());
+        return running;
+    }
+    auto state = std::make_shared<BuildState>();
+    registry[engine] = state;
+    start(state);
+    return state;
+}
+
+const char* CadenceText(const rife::CadenceDecision& d) {
+    if (d.kind == rife::CadenceKind::Alternate) return "game frames in a doubled capture signal";
+    if (d.kind == rife::CadenceKind::EveryFrame) return "every capture frame is a new picture";
+    return "pass-through";
+}
 
 class RifeStageImpl final : public IRifeStage {
 public:
     RifeStageImpl(ID3D11Device* device, const RifeSettings& s) : device_(device), settings_(s) {
         cudaDevice_ = dvtrt::CudaDeviceForD3D11(device);
         dvtrt::CudaCheck(cudaSetDevice(cudaDevice_), "cudaSetDevice");
+        dvtrt::LogRuntimeOnce(cudaDevice_);
         const auto gpu = dvtrt::QueryGpu(cudaDevice_);
         if (gpu.computeMajor * 10 + gpu.computeMinor < 75)
             throw dvtrt::TrtError("RIFE needs an NVIDIA Turing (RTX 20 / GTX 16) or newer GPU; " + gpu.name +
                                   " is compute capability " + std::to_string(gpu.computeMajor) + "." +
                                   std::to_string(gpu.computeMinor) + ".");
+        gpuName_ = gpu.name;
+        query_.computeMajor = gpu.computeMajor;
+        query_.computeMinor = gpu.computeMinor;
+        query_.totalVramBytes = gpu.totalMemory;
+        query_.gpuName = gpu.name;
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, cudaDevice_) == cudaSuccess) query_.smCount = prop.multiProcessorCount;
 
-        if (s.enginePath.empty())
-            throw dvtrt::TrtError("Choose the RIFE v4.26 .onnx file made by tools/rife/export_onnx.py "
-                                  "(docs/RIFE-FRAME-GENERATION.md).");
-        modelPath_ = s.enginePath;
-        if (!EndsWith(s.enginePath, L".onnx"))
-            throw dvtrt::TrtError("Select the .onnx export, not a prebuilt engine. DirectView builds the "
-                                  "TensorRT engine for this GPU and caches it.");
-        const auto sidecar = std::filesystem::path(modelPath_).concat(".json");
-        if (!std::filesystem::exists(sidecar))
-            throw dvtrt::TrtError("Missing " + sidecar.filename().string() +
-                                  " next to the model. Re-export with tools/rife/export_onnx.py.");
-        const std::string why = rife::ParseModelInfo(ReadText(sidecar), model_);
-        if (!why.empty()) throw dvtrt::TrtError("Can't use this model: " + why + ".");
-        const std::string fit = rife::CheckModelFits(model_, model_.captureW, model_.captureH,
-                                                     s.precision == 0, s.flowScale < 0.75f ? 0.5 : 1.0);
-        if (!fit.empty()) throw dvtrt::TrtError("Can't use this model: " + fit + ".");
+        if (!s.enginePath.empty()) {
+            LoadModel(s.enginePath, false);
+        } else {
+            // No file picked: ask for the default now (capture size unknown)
+            // so a missing default switches the toggle off with a reason, and
+            // again on the first frame with the real capture size.
+            std::string why;
+            const auto path = RifeDefaultModelPath(query_, why);
+            if (path.empty()) throw dvtrt::TrtError(why.empty() ? "No RIFE model chosen." : why);
+            LoadModel(path.wstring(), true);
+            defaultPending_ = true;
+        }
 
         size_t freeBefore = 0, total = 0;
         cudaMemGetInfo(&freeBefore, &total);
         freeBefore_ = freeBefore;
 
-        if (s.backend == 1) {
-            backend_ = rife::CreateOrtCudaBackend(modelPath_, model_, cudaDevice_);
-            OnBackendReady();
-        } else {
-            enginePath_ = rife::EngineCachePath(modelPath_, cudaDevice_);
-            if (std::filesystem::exists(enginePath_)) {
-                LoadEngine(); // throws if incompatible -> app shows why
-            } else {
-                StartBuild();
-            }
-        }
-        timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                                        TIMER_ALL_ACCESS);
+        timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
         if (!timer_) timer_ = CreateWaitableTimerW(nullptr, FALSE, nullptr); // pre-1803 fallback
+        if (!timer_) throw dvtrt::TrtError("Could not create the RIFE pacing timer.");
         dvtrt::CudaCheck(cudaMalloc(reinterpret_cast<void**>(&diffSum_), sizeof(unsigned long long)), "cudaMalloc");
         dvtrt::CudaCheck(cudaMallocHost(reinterpret_cast<void**>(&diffHost_), sizeof(unsigned long long)), "cudaMallocHost");
         dvtrt::CudaCheck(cudaEventCreate(&evBegin_), "cudaEventCreate");
         dvtrt::CudaCheck(cudaEventCreate(&evEnd_), "cudaEventCreate");
         pacer_.SetConfig(PacerFromSettings());
+        LOG_INFO("rife", "Stage ready on %s (%d SMs, %zu MB): pacing %s, still-pixel protection %s, scene-cut fallback %s",
+                 gpuName_.c_str(), query_.smCount, query_.totalVramBytes >> 20, PacingName(),
+                 settings_.protectStatic ? "on" : "off", settings_.sceneChangeFallback ? "on" : "off");
     }
 
     ~RifeStageImpl() override {
         if (timer_) { CancelWaitableTimer(timer_); CloseHandle(timer_); }
+        DropBackend();
         ReleaseInterop();
         if (diffSum_) cudaFree(diffSum_);
         if (diffHost_) cudaFreeHost(diffHost_);
@@ -138,18 +180,22 @@ public:
     }
 
     bool Configure(const RifeSettings& s) override {
-        if (s.enginePath != settings_.enginePath || s.backend != settings_.backend ||
-            s.precision != settings_.precision || s.flowScale != settings_.flowScale)
-            return false; // new model / engine needed
+        if (s.enginePath != settings_.enginePath || s.backend != settings_.backend)
+            return false; // new model / backend needed
+        const bool pacingChanged = s.pacing != settings_.pacing;
         settings_ = s;
         pacer_.SetConfig(PacerFromSettings());
+        if (pacingChanged) LOG_INFO("rife", "Pacing set to %s", PacingName());
         return true;
     }
 
     bool OnFrame(ID3D11DeviceContext* ctx, const StageFrame& current, const StagePresentFn& present) override {
-        if (!PollBuild()) return false;
-        if (!backend_ || !current.texture) return false;
+        if (!error_.empty() || !current.texture) return false;
         try {
+            if (!EnsureModelFor(current) || !EnsureBackend(current)) {
+                StopPacing();
+                return false;
+            }
             return Process(ctx, current, present);
         } catch (const std::exception& e) {
             // A failure mid-stream turns the stage into a visible pass-through,
@@ -162,118 +208,264 @@ public:
     HANDLE PacingTimer() const override { return timer_; }
 
     void OnPacingTimer(ID3D11DeviceContext*, const StagePresentFn& present) override {
-        if (!pacer_.PendingReal()) return;
-        present(PrevFrame());
-        pacer_.RealPresented(NowMs());
+        if (!error_.empty()) return;
+        switch (pacer_.DueAt(NowMs())) {
+        case rife::FramePacer::Due::Mid: PresentMidpoint(present); break;
+        case rife::FramePacer::Due::Real: PresentReal(present); break;
+        case rife::FramePacer::Due::None:
+            if (pacer_.NextDueMs() >= 0) ArmTimer(pacer_.NextDueMs(), present); // woke early
+            break;
+        }
+    }
+
+    void SetDisplayRefreshHz(double hz) override {
+        displayHz_ = hz; // logged by the renderer; DecideCadence reads it every frame
     }
 
     void Reset() override {
         // rgbTexture_ is recreated by the renderer: drop interop and history.
-        if (timer_) CancelWaitableTimer(timer_);
+        StopPacing();
         ReleaseInterop();
         pacer_.Reset();
         phase_.Reset();
         havePrev_ = false;
-        fpsEstimate_ = 0;
+        captureFps_ = 0;
         lastReceive_ = 0;
+        cadence_ = {};
     }
 
     StageStatus Status() const override {
         StageStatus st;
         st.available = true;
         st.backend = backend_ ? Widen(backend_->Name()) : L"";
+        std::string engine = modelLoaded_ ? rife::Describe(model_) + (isDefault_ ? " (default for this GPU)" : "") : "";
+        if (!engineNote_.empty()) engine += (engine.empty() ? "" : ". ") + engineNote_;
         if (!error_.empty()) {
             st.state = StageState::Error;
             st.detail = Widen(error_);
         } else if (build_ && !backend_) {
             st.state = StageState::Loading;
-            std::lock_guard<std::mutex> lock(build_->mutex);
-            st.engineState = Widen(build_->progress.empty() ? "Building TensorRT engine" : build_->progress);
-            st.detail = L"First run on this GPU: building the TensorRT engine. Frames pass through until it is ready.";
+            std::string progress;
+            {
+                std::lock_guard<std::mutex> lock(build_->mutex);
+                progress = build_->progress;
+            }
+            const auto secs = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now() - build_->started).count();
+            st.detail = Widen("First run at " + std::to_string(buildW_) + "x" + std::to_string(buildH_) +
+                              " on this GPU: building the TensorRT engine (" + std::to_string(secs) +
+                              " s so far, usually a few minutes). Frames pass through until it is ready.");
+            engine = (progress.empty() ? std::string("Building TensorRT engine") : progress) +
+                     (modelLoaded_ ? ". " + rife::Describe(model_) : "");
         } else if (!fallback_.empty()) {
             st.state = StageState::Fallback;
             st.detail = Widen(fallback_);
+        } else if (!backend_) {
+            st.state = StageState::Loading;
+            st.detail = L"Waiting for the first captured frame.";
         } else {
             st.state = StageState::Running;
-            const double pair = pacer_.IntervalMs() * 0.5;
-            std::wstringstream d;
+            std::ostringstream d;
+            d.precision(0);
+            d << std::fixed << captureFps_ << " fps capture";
+            if (cadence_.kind == rife::CadenceKind::Alternate) d << " (" << captureFps_ / 2 << " fps game)";
+            d << " \xE2\x86\x92 " << cadence_.outputFps << " fps, "
+              << (settings_.pacing == 1 ? "low latency" : "smooth") << ". Real frames wait ~";
             d.precision(1);
-            d << std::fixed << (cadenceMode_ == rife::InputCadence::Doubled60 ? L"30 fps in 60 Hz" : L"30 fps capture")
-              << L", 2x. Frame-pairing delay ~" << pair << L" ms. Late " << pacer_.LateMidpoints()
-              << L", cuts " << sceneCuts_;
-            st.detail = d.str();
+            d << pacer_.RealDelayMs() << " ms. Late " << pacer_.LateMidpoints() << ", skipped "
+              << pacer_.DroppedMidpoints() << ", cuts " << sceneCuts_;
+            st.detail = Widen(d.str());
         }
-        st.engineState = st.engineState.empty() ? Widen(engineNote_) : st.engineState;
+        st.engineState = Widen(engine);
         gpuTimes_.Percentiles(st.medianMs, st.p95Ms, st.p99Ms);
         st.processed = generated_;
-        st.dropped = droppedMidpoints_;
+        st.dropped = pacer_.LateMidpoints() + pacer_.DroppedMidpoints();
         st.vramMB = vramMB_;
-        st.inWidth = st.outWidth = static_cast<unsigned>(model_.captureW);
-        st.inHeight = st.outHeight = static_cast<unsigned>(model_.captureH);
+        st.inWidth = st.outWidth = texW_;
+        st.inHeight = st.outHeight = texH_;
         return st;
     }
 
 private:
     rife::PacerConfig PacerFromSettings() const {
         rife::PacerConfig c;
-        c.lowLatency = false; // even pacing; low-latency mode is an option in RifePacer for a later UI row
+        c.mode = settings_.pacing == 1 ? rife::PacingMode::LowLatency : rife::PacingMode::Smooth;
         return c;
     }
+    const char* PacingName() const { return settings_.pacing == 1 ? "low latency" : "smooth"; }
 
-    void LoadEngine() {
-        backend_ = rife::CreateTensorRtBackend(enginePath_, model_, cudaDevice_);
-        engineNote_ = "Engine cached: " + enginePath_.filename().string();
-        OnBackendReady();
+    // ------------------------------------------------------------ model
+
+    void LoadModel(const std::wstring& path, bool isDefault) {
+        if (!EndsWith(path, L".onnx"))
+            throw dvtrt::TrtError("Select the .onnx export, not a prebuilt engine. DirectView builds the "
+                                  "TensorRT engine for this GPU and caches it.");
+        const std::filesystem::path onnx(path);
+        if (!std::filesystem::exists(onnx)) throw dvtrt::TrtError("Model file not found: " + onnx.string());
+        const auto sidecar = std::filesystem::path(onnx).concat(".json");
+        if (!std::filesystem::exists(sidecar))
+            throw dvtrt::TrtError("Missing " + sidecar.filename().string() +
+                                  " next to the model. Re-export it with tools/rife/export_onnx.py.");
+        rife::ModelInfo info;
+        const std::string why = rife::ParseModelInfo(ReadText(sidecar), info);
+        if (!why.empty()) throw dvtrt::TrtError("Can't use " + onnx.filename().string() + ": " + why + ".");
+        model_ = info;
+        modelPath_ = path;
+        isDefault_ = isDefault;
+        modelLoaded_ = true;
+        LOG_INFO("rife", "Model %s%s: %s (id %s, format %d, %s, timestep %s, pad multiple %d)",
+                 onnx.string().c_str(), isDefault ? " (default)" : "", rife::Describe(model_).c_str(),
+                 model_.model.c_str(), model_.format, model_.dynamic ? "any capture size" : "fixed size",
+                 model_.timestepInput.empty() ? "baked 0.5" : model_.timestepInput.c_str(), model_.padMultiple);
     }
 
-    void StartBuild() {
-        build_ = std::make_shared<BuildState>();
-        auto state = build_;
-        const auto onnx = std::filesystem::path(modelPath_);
-        const auto engine = enginePath_;
-        const int device = cudaDevice_;
-        std::thread([state, onnx, engine, device] {
-            try {
-                rife::BuildTensorRtEngine(onnx, engine, device, [&](const std::string& p) {
-                    std::lock_guard<std::mutex> lock(state->mutex);
-                    state->progress = p;
-                });
-            } catch (const std::exception& e) {
-                std::lock_guard<std::mutex> lock(state->mutex);
-                state->error = e.what();
-            }
-            state->done = true;
-        }).detach();
-    }
-
-    // Returns true when the backend is ready (or failed: then error_ is set).
-    bool PollBuild() {
-        if (!build_ || backend_) return error_.empty();
-        if (!build_->done) return false;
-        std::string err;
-        { std::lock_guard<std::mutex> lock(build_->mutex); err = build_->error; }
-        if (!err.empty()) { Fail(err); return false; }
-        try {
-            dvtrt::CudaCheck(cudaSetDevice(cudaDevice_), "cudaSetDevice");
-            LoadEngine();
-        } catch (const std::exception& e) {
-            Fail(e.what());
-            return false;
-        }
+    // On the first frame of a default-model stage, pick again now that the
+    // capture size is known.
+    bool EnsureModelFor(const StageFrame& c) {
+        if (!defaultPending_) return true;
+        defaultPending_ = false;
+        query_.captureWidth = static_cast<int>(c.width);
+        query_.captureHeight = static_cast<int>(c.height);
+        std::string why;
+        const auto path = RifeDefaultModelPath(query_, why);
+        if (path.empty()) throw dvtrt::TrtError(why.empty() ? "No RIFE model chosen." : why);
+        if (path.wstring() != modelPath_) LoadModel(path.wstring(), true);
         return true;
     }
 
-    void OnBackendReady() {
+    // ------------------------------------------------------------ backend
+
+    // Makes sure a backend for this capture size exists. False while an
+    // engine is building or when the model can't run at this size (the
+    // reason is in fallback_).
+    bool EnsureBackend(const StageFrame& c) {
+        const int w = static_cast<int>(c.width), h = static_cast<int>(c.height);
+        const std::string fit = rife::CheckModelFits(model_, w, h);
+        if (!fit.empty()) {
+            if (fallback_ != fit) LOG_WARN("rife", "Passing frames through: %s", fit.c_str());
+            fallback_ = fit;
+            return false;
+        }
+        int pw = 0, ph = 0;
+        rife::PaddedSize(model_, w, h, pw, ph);
+        if (backend_ && pw == backendW_ && ph == backendH_) return true;
+        if (build_) {
+            if (pw == buildW_ && ph == buildH_) return PollBuild();
+            build_.reset(); // the capture size changed during a build; it finishes in the background
+        }
+        DropBackend();
+        if (settings_.backend == 1) {
+            LOG_INFO("rife", "Creating the ONNX Runtime CUDA backend for %dx%d (capture %dx%d)", pw, ph, w, h);
+            backend_ = rife::CreateOrtCudaBackend(modelPath_, model_, cudaDevice_, pw, ph);
+            engineNote_.clear();
+            OnBackendReady(pw, ph);
+            return true;
+        }
+        enginePath_ = rife::EngineCachePath(modelPath_, cudaDevice_, pw, ph);
+        if (std::filesystem::exists(enginePath_)) {
+            try {
+                LoadEngine(pw, ph);
+                return true;
+            } catch (const dvtrt::TrtError& e) {
+                if (e.OutOfMemory() || rebuiltOnce_) throw;
+                // A cached engine that no longer loads (driver/TensorRT
+                // update, damaged file): set it aside and build a fresh one.
+                rebuiltOnce_ = true;
+                std::error_code ec;
+                auto bad = enginePath_;
+                bad += ".bad";
+                std::filesystem::rename(enginePath_, bad, ec);
+                LOG_WARN("rife", "Cached engine %s did not load (%s); rebuilding it", enginePath_.filename().string().c_str(),
+                         e.what());
+            }
+        }
+        StartBuild(pw, ph);
+        return false;
+    }
+
+    void LoadEngine(int pw, int ph) {
+        backend_ = rife::CreateTensorRtBackend(enginePath_, model_, cudaDevice_, pw, ph);
+        engineNote_ = "Engine " + std::to_string(pw) + "x" + std::to_string(ph) + " cached";
+        OnBackendReady(pw, ph);
+    }
+
+    void StartBuild(int pw, int ph) {
+        const auto onnx = std::filesystem::path(modelPath_);
+        const auto engine = enginePath_;
+        const int device = cudaDevice_;
+        const rife::ModelInfo model = model_;
+        LOG_INFO("rife", "No cached engine for %dx%d: building %s", pw, ph, engine.filename().string().c_str());
+        build_ = JoinOrStartBuild(engine, [onnx, engine, device, model, pw, ph](std::shared_ptr<BuildState> state) {
+            std::thread([state, onnx, engine, device, model, pw, ph] {
+                try {
+                    rife::BuildTensorRtEngine(onnx, engine, model, device, pw, ph, [&](const std::string& p) {
+                        std::lock_guard<std::mutex> lock(state->mutex);
+                        state->progress = p;
+                    });
+                } catch (const dvtrt::TrtError& e) {
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    state->error = e.what();
+                    state->outOfMemory = e.OutOfMemory();
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    state->error = e.what();
+                }
+                state->done = true;
+            }).detach();
+        });
+        buildW_ = pw;
+        buildH_ = ph;
+    }
+
+    // True once the build finished and the engine loaded; throws on failure.
+    bool PollBuild() {
+        if (!build_->done) return false;
+        std::string err;
+        bool oom = false;
+        {
+            std::lock_guard<std::mutex> lock(build_->mutex);
+            err = build_->error;
+            oom = build_->outOfMemory;
+        }
+        const auto secs = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - build_->started).count();
+        const int pw = buildW_, ph = buildH_;
+        build_.reset();
+        if (!err.empty()) {
+            LOG_ERROR("rife", "Engine build for %dx%d failed after %lld s", pw, ph, static_cast<long long>(secs));
+            throw dvtrt::TrtError(oom ? err + " Try a lighter model (Lite) or a flow-scale 0.5 export."
+                                      : err, oom);
+        }
+        LOG_INFO("rife", "Engine for %dx%d ready after %lld s", pw, ph, static_cast<long long>(secs));
+        dvtrt::CudaCheck(cudaSetDevice(cudaDevice_), "cudaSetDevice");
+        LoadEngine(pw, ph);
+        return true;
+    }
+
+    void OnBackendReady(int pw, int ph) {
+        backendW_ = pw;
+        backendH_ = ph;
         size_t freeNow = 0, total = 0;
         cudaMemGetInfo(&freeNow, &total);
         if (freeBefore_ > freeNow) vramMB_ = static_cast<double>(freeBefore_ - freeNow) / (1024.0 * 1024.0);
+        LOG_INFO("rife", "Backend ready: %s at %dx%d, stage VRAM ~%.0f MB, %zu MB free", backend_->Name().c_str(), pw,
+                 ph, vramMB_, freeNow >> 20);
+        gpuTimes_.Reset();
+    }
+
+    void DropBackend() {
+        if (backend_) cudaStreamSynchronize(backend_->Stream());
+        backend_.reset();
+        backendW_ = backendH_ = 0;
     }
 
     void Fail(const std::string& why) {
         LOG_ERROR("rife", "Stage failed: %s", why.c_str());
         error_ = why;
-        if (timer_) CancelWaitableTimer(timer_);
+        StopPacing();
     }
+
+    // ------------------------------------------------------------ textures
 
     void EnsureTextures(const StageFrame& f) {
         if (prev_ && texW_ == f.width && texH_ == f.height) {
@@ -322,7 +514,7 @@ private:
     }
 
     StageFrame PrevFrame() const { return {prevTex_.Get(), prevSrv_.Get(), texW_, texH_, prevSequence_, 0}; }
-    StageFrame OutFrame(const StageFrame& c) const { return {outTex_.Get(), outSrv_.Get(), texW_, texH_, c.sequence, c.receiveTime}; }
+    StageFrame OutFrame() const { return {outTex_.Get(), outSrv_.Get(), texW_, texH_, prevSequence_, 0}; }
 
     void KeepAsPrevious(ID3D11DeviceContext* ctx, const StageFrame& c) {
         ctx->CopyResource(prevTex_.Get(), c.texture);
@@ -330,8 +522,11 @@ private:
         havePrev_ = true;
     }
 
+    // ------------------------------------------------------------ GPU work
+
     // Mean luma change (0..255) from the previous capture frame, for 30-in-60
     // phase detection. One tiny kernel plus an 8-byte readback per frame.
+    // Returns -1 when there is no directly preceding frame to compare with.
     double DiffToLastCapture(ID3D11DeviceContext* ctx, const StageFrame& c) {
         double mean = -1.0;
         if (haveLast_ && c.sequence == lastSequence_ + 1) {
@@ -354,14 +549,14 @@ private:
 
     // RIFE(prev, current) -> out. Blocks until the GPU is done (the result
     // decides what to present). Returns false on a detected scene cut.
-    bool Interpolate(double& gpuMs) {
+    bool Interpolate() {
         const cudaStream_t s = backend_->Stream();
         const int w = static_cast<int>(texW_), h = static_cast<int>(texH_);
         {
             dvtrt::MappedTextures m({prev_.get(), cur_.get(), out_.get()}, s);
             dvtrt::CudaCheck(cudaEventRecord(evBegin_, s), "cudaEventRecord");
             dvtrt::CudaCheck(RifePackPair(m.Surface(0), m.Surface(1), w, h, backend_->Input0(), backend_->Input1(),
-                                          backend_->Half() ? 1 : 0, model_.paddedW, model_.paddedH, s),
+                                          backend_->Half() ? 1 : 0, backendW_, backendH_, s),
                              "RIFE pack");
             if (settings_.sceneChangeFallback) {
                 dvtrt::CudaCheck(RifeSceneDiff(m.Surface(0), m.Surface(1), w, h, diffSum_, s), "RIFE scene diff");
@@ -369,121 +564,180 @@ private:
                                  "RIFE scene diff readback");
             }
             backend_->Enqueue();
-            dvtrt::CudaCheck(dvtrt::UnpackNchwToBgra8(backend_->Output(),
-                                                      backend_->Half() ? dvtrt::TensorType::Float16
-                                                                       : dvtrt::TensorType::Float32,
-                                                      model_.paddedW, model_.paddedH, dvtrt::Rect{0, 0, w, h},
-                                                      m.Surface(2), 0, 0, s),
+            dvtrt::CudaCheck(RifeUnpackMid(backend_->Output(), backend_->Half() ? 1 : 0, backendW_, backendH_,
+                                           m.Surface(0), m.Surface(1), m.Surface(2), w, h,
+                                           settings_.protectStatic ? 1 : 0, kStillLo, kStillHi, s),
                              "RIFE unpack");
             dvtrt::CudaCheck(cudaEventRecord(evEnd_, s), "cudaEventRecord");
         } // unmap: D3D11 work submitted after this waits for the CUDA work above
         dvtrt::CudaCheck(cudaStreamSynchronize(s), "RIFE inference");
         float ms = 0;
-        cudaEventElapsedTime(&ms, evBegin_, evEnd_);
-        gpuMs = ms;
-        gpuTimes_.Add(ms);
+        if (cudaEventElapsedTime(&ms, evBegin_, evEnd_) == cudaSuccess) gpuTimes_.Add(ms);
+        if (!firstInferenceLogged_) {
+            firstInferenceLogged_ = true;
+            LOG_INFO("rife", "First generated frame: %.2f ms GPU at %dx%d (padded %dx%d)", ms, w, h, backendW_, backendH_);
+        }
         if (settings_.sceneChangeFallback) {
             const double samples = static_cast<double>((w + 7) / 8) * ((h + 7) / 8);
-            if (static_cast<double>(*diffHost_) / samples > kSceneCutMeanDiff) { ++sceneCuts_; return false; }
+            const double mean = static_cast<double>(*diffHost_) / samples;
+            if (mean > kSceneCutMeanDiff) {
+                ++sceneCuts_;
+                LOG_VERBOSE("rife", "Scene cut (mean luma change %.1f): real frame shown, no in-between", mean);
+                return false;
+            }
         }
         return true;
     }
 
-    void UpdateCadence(const StageFrame& c) {
+    // ------------------------------------------------------------ pacing
+
+    void UpdateCaptureRate(const StageFrame& c) {
         if (lastReceive_ && c.receiveTime > lastReceive_) {
             const double d = static_cast<double>(c.receiveTime - lastReceive_) / 10000.0;
-            if (d > 5.0 && d < 100.0) {
+            if (d > 4.0 && d < 100.0) {
                 const double fps = 1000.0 / d;
-                fpsEstimate_ = fpsEstimate_ ? fpsEstimate_ + 0.05 * (fps - fpsEstimate_) : fps;
+                captureFps_ = captureFps_ ? captureFps_ + 0.05 * (fps - captureFps_) : fps;
             }
         }
         lastReceive_ = c.receiveTime;
-        cadenceMode_ = rife::ClassifyCadence(fpsEstimate_);
+    }
+
+    void StopPacing() {
+        if (timer_) CancelWaitableTimer(timer_);
+        pacer_.CancelPending();
+    }
+
+    // Wakes the main loop at dueMs (same clock as NowMs). If the timer can't
+    // be set, whatever is due is shown now rather than never.
+    void ArmTimer(double dueMs, const StagePresentFn& present) {
+        LARGE_INTEGER rel;
+        rel.QuadPart = -static_cast<LONGLONG>(std::max(0.0, dueMs - NowMs()) * 10000.0); // relative, 100 ns
+        if (rel.QuadPart == 0) rel.QuadPart = -1;
+        if (SetWaitableTimer(timer_, &rel, 0, nullptr, nullptr, FALSE)) return;
+        LOG_WARN("rife", "SetWaitableTimer failed (%lu): presenting immediately", GetLastError());
+        if (pacer_.PendingMid()) PresentMidpoint(present);
+        else if (pacer_.PendingReal()) PresentReal(present);
+    }
+
+    void PresentMidpoint(const StagePresentFn& present) {
+        present(OutFrame());
+        ++generated_;
+        const double due = pacer_.MidPresented(NowMs());
+        ArmTimer(due, present);
+    }
+
+    void PresentReal(const StagePresentFn& present) {
+        if (timer_) CancelWaitableTimer(timer_);
+        present(PrevFrame());
+        pacer_.RealPresented(NowMs());
+    }
+
+    void OnCadence(const rife::CadenceDecision& d) {
+        const bool changed = d.kind != cadence_.kind || std::fabs(d.outputFps - cadence_.outputFps) > 1.0 ||
+                             (d.kind == rife::CadenceKind::PassThrough && std::string(d.why) != cadence_.why);
+        if (changed) {
+            if (d.kind == rife::CadenceKind::PassThrough)
+                LOG_INFO("rife", "Capture %.1f fps, display %.0f Hz: passing through. %s", captureFps_, displayHz_, d.why);
+            else
+                LOG_INFO("rife", "Capture %.1f fps, display %.0f Hz: %s, generating %.0f fps output (%s pacing)",
+                         captureFps_, displayHz_, CadenceText(d), d.outputFps, PacingName());
+            if (d.kind != cadence_.kind) {
+                StopPacing();
+                havePrev_ = false; // pairs restart: the last kept frame may be a repeat
+            }
+        }
+        cadence_ = d;
+    }
+
+    void MaybeLogStats() {
+        const double now = NowMs();
+        if (lastStatsLog_ == 0) { lastStatsLog_ = now; return; }
+        if (now - lastStatsLog_ < kStatsLogIntervalMs) return;
+        lastStatsLog_ = now;
+        double p50 = 0, p95 = 0, p99 = 0;
+        gpuTimes_.Percentiles(p50, p95, p99);
+        LOG_INFO("rife", "Stats: %llu generated, %llu late, %llu skipped, %llu cuts | GPU %.1f / %.1f / %.1f ms "
+                 "(p50/p95/p99) | midpoint +%.1f ms, real +%.1f ms | capture %.1f fps, display %.0f Hz",
+                 static_cast<unsigned long long>(generated_), static_cast<unsigned long long>(pacer_.LateMidpoints()),
+                 static_cast<unsigned long long>(pacer_.DroppedMidpoints()), static_cast<unsigned long long>(sceneCuts_),
+                 p50, p95, p99, pacer_.MidpointDelayMs(), pacer_.RealDelayMs(), captureFps_, displayHz_);
+    }
+
+    // A repeat of the picture we already hold (the duplicate half of a
+    // 30-in-60 signal). Returns true when it is swallowed because the paced
+    // presents already show this picture.
+    bool OnRepeat(const StagePresentFn& present) {
+        if (!pacer_.PendingMid() && !pacer_.PendingReal()) return false; // nothing pending: show it as usual
+        if (settings_.pacing == 1 && pacer_.PendingReal()) {
+            PresentReal(present); // low latency: the repeat's arrival is the real frame's natural time
+        } else {
+            switch (pacer_.DueAt(NowMs())) {
+            case rife::FramePacer::Due::Mid: PresentMidpoint(present); break;
+            case rife::FramePacer::Due::Real: PresentReal(present); break;
+            case rife::FramePacer::Due::None: break; // the timer shows it on schedule
+            }
+        }
+        return true;
     }
 
     bool Process(ID3D11DeviceContext* ctx, const StageFrame& c, const StagePresentFn& present) {
-        if (static_cast<int>(c.width) != model_.captureW || static_cast<int>(c.height) != model_.captureH) {
-            fallback_ = rife::CheckModelFits(model_, static_cast<int>(c.width), static_cast<int>(c.height),
-                                             model_.precision == "fp16", model_.scale);
-            return false;
-        }
         EnsureTextures(c);
-        UpdateCadence(c);
-        if (cadenceMode_ == rife::InputCadence::Unsupported) {
-            std::ostringstream o;
-            o.precision(1);
-            o << std::fixed << "Passing frames through: capture is ~" << fpsEstimate_
-              << " fps. RIFE needs a 30 fps capture, or 30 fps content in a 60 Hz capture.";
-            fallback_ = o.str();
-            pacer_.Reset(); phase_.Reset();
-            KeepAsPrevious(ctx, c);
+        UpdateCaptureRate(c);
+        if (rife::NeedsPhaseDetection(captureFps_)) {
+            const double d = DiffToLastCapture(ctx, c);
+            if (d >= 0) phase_.Add(c.sequence, d); // a capture gap just skips one measurement
+        } else {
+            phase_.Reset();
+            haveLast_ = false;
+        }
+        OnCadence(rife::DecideCadence(captureFps_, phase_.State(), displayHz_));
+        MaybeLogStats();
+        if (cadence_.kind == rife::CadenceKind::PassThrough) {
+            fallback_ = cadence_.why;
             return false;
         }
         fallback_.clear();
-        double gpuMs = 0;
+        const bool alternate = cadence_.kind == rife::CadenceKind::Alternate;
+        if (alternate && static_cast<int>(c.sequence & 1) != phase_.NewContentParity()) return OnRepeat(present);
 
-        if (cadenceMode_ == rife::InputCadence::Doubled60) {
-            // 30 fps content in a 60 Hz capture: every game frame arrives
-            // twice. Measure which capture parity brings new content, show
-            // mid(previous, new) on the new frame and the real image on its
-            // duplicate one tick later. Unlike a fixed cadence this cannot
-            // lock onto the wrong phase (midpoint after the real frame).
-            const double d = DiffToLastCapture(ctx, c);
-            if (d < 0) { phase_.Reset(); havePrev_ = false; return false; } // gap: relock
-            phase_.Add(c.sequence, d);
-            const int parity = phase_.NewContentParity();
-            if (parity < 0) {
-                fallback_ = "60 Hz capture without a steady 30 fps game cadence (static image or a 60 fps game): "
-                            "passing frames through.";
-                havePrev_ = false;
-                return false;
-            }
-            if (static_cast<int>(c.sequence & 1) != parity) return false; // duplicate: shows the real frame
-            const bool pair = havePrev_ && c.sequence == prevSequence_ + 2;
-            if (!pair || !Interpolate(gpuMs)) { KeepAsPrevious(ctx, c); return false; }
-            present(OutFrame(c));
-            ++generated_;
-            KeepAsPrevious(ctx, c);
-            return true;
-        }
-
-        // Native 30 fps capture: timed presents.
+        // A new picture.
         const double arrival = static_cast<double>(c.receiveTime) / 10000.0;
-        const auto r = pacer_.OnFrame(arrival, c.sequence, false);
-        if (r.flushPendingReal) {
-            CancelWaitableTimer(timer_);
-            present(PrevFrame()); // latest-frame policy: never hold a real frame back twice
-            pacer_.RealPresented(NowMs());
-        }
-        if (r.presentRealNow || !havePrev_) { KeepAsPrevious(ctx, c); return false; }
-        if (!Interpolate(gpuMs)) { KeepAsPrevious(ctx, c); return false; }
-        if (!pacer_.MidpointReady(arrival, NowMs())) {
-            ++droppedMidpoints_;
+        const auto a = pacer_.OnPicture(arrival, cadence_.pictureIntervalMs);
+        if (a.presentRealNow) PresentReal(present); // latest-frame policy: never hold a real frame back twice
+        const bool pair = havePrev_ && c.sequence == prevSequence_ + (alternate ? 2u : 1u);
+        if (!pair || !Interpolate()) {
             KeepAsPrevious(ctx, c);
-            return false;
+            pacer_.OtherPresented(NowMs());
+            return false; // the renderer shows the real frame now
         }
-        present(OutFrame(c));
-        ++generated_;
-        const double now = NowMs();
-        const double due = pacer_.ScheduleReal(arrival, now);
-        KeepAsPrevious(ctx, c); // prev now holds the real frame the timer will show
-        LARGE_INTEGER rel;
-        rel.QuadPart = -static_cast<LONGLONG>(std::max(0.0, due - now) * 10000.0); // relative, 100 ns
-        if (!SetWaitableTimer(timer_, &rel, 0, nullptr, nullptr, FALSE)) {
-            present(PrevFrame()); // timer unavailable: show it now rather than never
-            pacer_.RealPresented(NowMs());
+        const double due = pacer_.PlanMidpoint(NowMs());
+        KeepAsPrevious(ctx, c); // prev now holds the real frame shown after the midpoint
+        if (due < 0) {
+            pacer_.OtherPresented(NowMs());
+            return false; // too late to be useful: show the real frame now
         }
+        if (due <= NowMs() + 0.3) PresentMidpoint(present);
+        else ArmTimer(due, present);
         return true;
     }
 
     ID3D11Device* device_;
     RifeSettings settings_;
     int cudaDevice_ = 0;
+    std::string gpuName_;
+    RifeDefaultQuery query_;
+    bool defaultPending_ = false;
+
     std::wstring modelPath_;
-    std::filesystem::path enginePath_;
     rife::ModelInfo model_;
+    bool modelLoaded_ = false, isDefault_ = false;
+
+    std::filesystem::path enginePath_;
     std::unique_ptr<rife::Backend> backend_;
+    int backendW_ = 0, backendH_ = 0;
     std::shared_ptr<BuildState> build_;
+    int buildW_ = 0, buildH_ = 0;
+    bool rebuiltOnce_ = false;
     std::string error_, fallback_, engineNote_;
     size_t freeBefore_ = 0;
     double vramMB_ = 0;
@@ -500,18 +754,19 @@ private:
     cudaEvent_t evBegin_ = nullptr, evEnd_ = nullptr;
     HANDLE timer_ = nullptr;
 
-    rife::RifePacer pacer_;
+    rife::FramePacer pacer_;
     rife::PhaseDetector phase_;
+    rife::CadenceDecision cadence_;
     ComPtr<ID3D11Texture2D> lastTex_;
     ComPtr<ID3D11ShaderResourceView> lastSrv_;
     std::unique_ptr<dvtrt::RegisteredTexture> last_;
     bool haveLast_ = false;
     std::uint64_t lastSequence_ = 0;
-    rife::InputCadence cadenceMode_ = rife::InputCadence::Unsupported;
-    double fpsEstimate_ = 0;
+    double captureFps_ = 0, displayHz_ = 0, lastStatsLog_ = 0;
     LONGLONG lastReceive_ = 0;
     StageTimer<256> gpuTimes_;
-    std::uint64_t generated_ = 0, droppedMidpoints_ = 0, sceneCuts_ = 0;
+    std::uint64_t generated_ = 0, sceneCuts_ = 0;
+    bool firstInferenceLogged_ = false;
 };
 
 } // namespace

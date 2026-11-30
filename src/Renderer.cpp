@@ -1032,6 +1032,7 @@ void D3DRenderer::Render(const VideoFrame& frame) {
     const LONGLONG t2 = Qpc();
     timings_.upscaleMs += QpcMs(t1, t2);
     if (frameGenStage_) {
+        UpdateDisplayRefresh(false);
         const bool handled = frameGenStage_->OnFrame(context_.Get(), current,
                                                      [this](const StageFrame& f) { PresentFrame(f); });
         timings_.frameGenMs += QpcMs(t2, Qpc()); // includes any presents the stage made
@@ -1064,6 +1065,29 @@ void D3DRenderer::SetFrameGenStage(std::unique_ptr<IFrameGenStage> stage) {
     LOG_INFO("render", "Frame generation stage %s", stage ? "attached (RIFE)" : frameGenStage_ ? "detached" : "none");
     frameGenStage_ = std::move(stage);
     cadence_.Reset(); showMidpoint_ = false;
+    if (frameGenStage_) UpdateDisplayRefresh(true);
+}
+
+// Frame generation needs the display's refresh rate (60 -> 120 fps only makes
+// sense on a 120 Hz+ monitor). Checked every 2 s while a stage is attached,
+// so moving the window to another monitor is picked up.
+void D3DRenderer::UpdateDisplayRefresh(bool force) {
+    const LONGLONG now = Qpc();
+    if (!force && displayHzCheckedQpc_ && QpcMs(displayHzCheckedQpc_, now) < 2000.0) return;
+    displayHzCheckedQpc_ = now;
+    double hz = 0;
+    if (HMONITOR monitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)) {
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        if (GetMonitorInfoW(monitor, &info) && EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
+            mode.dmDisplayFrequency > 1) // 0 and 1 mean "hardware default"
+            hz = static_cast<double>(mode.dmDisplayFrequency);
+    }
+    if (hz != displayHz_) LOG_INFO("render", "Display refresh: %.0f Hz", hz);
+    displayHz_ = hz;
+    if (frameGenStage_) frameGenStage_->SetDisplayRefreshHz(displayHz_);
 }
 
 void D3DRenderer::OnPacingTimer() {

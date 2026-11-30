@@ -219,7 +219,6 @@ private:
     int focusedField_ = -1;
     int listenAction_ = -1, listenSlot_ = 0;
     bool showPairForm_ = false;
-    int flowChoice_ = 0; // Experimental tab: RIFE flow scale segment
     PairForm pair_;
     bool wasCaptured_ = false;
     ULONGLONG capturedTick_ = 0;
