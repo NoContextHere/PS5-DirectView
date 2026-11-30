@@ -26,6 +26,10 @@ constexpr UINT32 kGood = 0x34D399;
 constexpr UINT32 kWarn = 0xFBBF24;
 constexpr UINT32 kBad = 0xF87171;
 
+UINT32 FpsColor(double fps) { return fps >= 55 ? kGood : fps >= 25 ? kWarn : kBad; }
+// Audio level meter colour for a peak already scaled to [0, 1].
+UINT32 LevelColor(float peak) { return peak > 0.95f ? kBad : peak > 0.75f ? kWarn : kGood; }
+
 constexpr float kTopBar = 60.0f;
 constexpr float kBottomBar = 60.0f;
 constexpr float kPanelWidth = 384.0f;
@@ -367,8 +371,7 @@ void Ui::DrawOverlays(const D2D1_RECT_F& video, const Settings& s, const UiInfo&
 
         // Headline: FPS and total latency side by side.
         swprintf_s(line, L"%.0f", info.fps);
-        const UINT32 fpsColor = info.fps >= 55 ? kGood : info.fps >= 25 ? kWarn : kBad;
-        Text(line, Rect(left + 12, top + 8, left + 80, top + 38), big_.Get(), fpsColor);
+        Text(line, Rect(left + 12, top + 8, left + 80, top + 38), big_.Get(), FpsColor(info.fps));
         Text(L"FPS", Rect(left + 12, top + 36, left + 80, top + 50), caption_.Get(), kFaint);
         const double total = info.usbMs + info.appMs;
         swprintf_s(line, L"%.1f ms", total);
@@ -407,7 +410,7 @@ void Ui::DrawOverlays(const D2D1_RECT_F& video, const Settings& s, const UiInfo&
         Fill(meter, 0x3A414D, 1.0f, 2);
         const float p = std::sqrt(std::clamp(info.audioPeak, 0.0f, 1.0f));
         Fill(Rect(meter.left, meter.top, meter.left + (meter.right - meter.left) * p, meter.bottom),
-             p > 0.95f ? kBad : p > 0.75f ? kWarn : kGood, 1.0f, 2);
+             LevelColor(p), 1.0f, 2);
         y += 20;
         auto stageRow = [&](const wchar_t* name, const StageStatus& st) {
             swprintf_s(line, L"%s  %.1f ms  \x00B7  p95 %.1f  \x00B7  p99 %.1f", name,
@@ -560,7 +563,7 @@ void Ui::DrawTopBar(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info) {
             r = Pill(r, 16, value, total < 25 ? kGood : total < 50 ? kWarn : kBad);
         }
         swprintf_s(value, L"%.0f fps", info.fps);
-        r = Pill(r, 16, value, info.fps >= 55 ? kGood : info.fps >= 25 ? kWarn : kBad);
+        r = Pill(r, 16, value, FpsColor(info.fps));
         if (info.rife.state == StageState::Running) r = Pill(r, 16, L"RIFE", kAccent);
         if (info.nire.state == StageState::Running) r = Pill(r, 16, L"NIRE", kAccent);
     }
@@ -588,7 +591,7 @@ void Ui::DrawBottomBar(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info)
     if (s.audioEnabled) {
         const float p = std::sqrt(std::clamp(info.audioPeak, 0.0f, 1.0f));
         Fill(Rect(meter.left, meter.top, meter.left + (meter.right - meter.left) * p, meter.bottom),
-             p > 0.95f ? kBad : p > 0.75f ? kWarn : kGood, 1.0f, 3);
+             LevelColor(p), 1.0f, 3);
     }
     Text(s.audioEnabled ? info.audioStatus : L"Audio passthrough off",
          Rect(398, cy - 10, size.width - 120, cy + 10), caption_.Get(), kFaint);
@@ -601,7 +604,6 @@ void Ui::DrawBottomBar(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info)
 
 float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
     const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
-    auto emit = [this](UiCommand c, int i = 0) { return [this, c, i] { events_.push_back({c, i}); }; };
 
     // Input.
     y = SectionTitle(y, L"INPUT");
@@ -611,25 +613,25 @@ float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
     }
     for (size_t i = 0; i < info.devices.size(); ++i)
         y = RadioRow(y, info.devices[i], static_cast<int>(i) == info.selectedDevice && !info.testFile,
-                     emit(UiCommand::SelectDevice, static_cast<int>(i)));
+                     Emit(UiCommand::SelectDevice, static_cast<int>(i)));
     const float half = (right - left - 8) / 2;
     Button(Rect(left, y + 4, left + half, y + 40), L"Refresh", kIconRefresh,
-           emit(UiCommand::RefreshDevices));
+           Emit(UiCommand::RefreshDevices));
     Button(Rect(left + half + 8, y + 4, right, y + 40), L"Test video", kIconFile,
-           emit(UiCommand::OpenTestVideo));
+           Emit(UiCommand::OpenTestVideo));
     y += 52;
 
     // Picture.
     y = SectionTitle(y, L"PICTURE");
     y = Segmented(y, L"Sharpening", {L"Off", L"Low", L"Medium", L"High"}, s.sharpLevel,
-                  emit(UiCommand::PictureChanged));
+                  Emit(UiCommand::PictureChanged));
     y = Segmented(y, L"Color range", {L"Auto", L"Full", L"Limited"}, s.rangeMode,
-                  emit(UiCommand::PictureChanged));
+                  Emit(UiCommand::PictureChanged));
     y = ToggleRow(y, L"V-Sync", L"No tearing, but adds up to 1 refresh of delay", s.vsync,
-                  emit(UiCommand::PictureChanged));
+                  Emit(UiCommand::PictureChanged));
 
     y = ToggleRow(y, L"FSR 1 spatial upscaling (F6)", L"EASU, active when the image is enlarged", s.fsrUpscaling,
-                  emit(UiCommand::PictureChanged));
+                  Emit(UiCommand::PictureChanged));
     {
         // Motion interpolation lives in the Experimental tab now; leave a pointer.
         const D2D1_RECT_F link = Rect(left, y, right, y + 36);
@@ -646,7 +648,7 @@ float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
     // Audio.
     y = SectionTitle(y, L"AUDIO");
     y = ToggleRow(y, L"HDMI audio passthrough", L"Play the capture card's audio on this PC",
-                  s.audioEnabled, emit(UiCommand::AudioToggled));
+                  s.audioEnabled, Emit(UiCommand::AudioToggled));
     if (s.audioEnabled) {
         Text(L"Output device", Rect(left, y, right, y + 20), body_.Get(), kSubtle);
         y += 26;
@@ -662,18 +664,18 @@ float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
             });
         }
         y += 8;
-        y = SliderRow(y, L"Volume", s.volume, 0, 100, L"%", emit(UiCommand::VolumeChanged));
+        y = SliderRow(y, L"Volume", s.volume, 0, 100, L"%", Emit(UiCommand::VolumeChanged));
     }
 
     // Overlays.
     y = SectionTitle(y, L"OVERLAYS");
     y = ToggleRow(y, L"Performance overlay", L"FPS, latency and dropped frames", s.hud,
-                  emit(UiCommand::OverlaysChanged));
+                  Emit(UiCommand::OverlaysChanged));
     y = ToggleRow(y, L"Crosshair", L"Drawn at the centre of the game image", s.crosshair,
-                  emit(UiCommand::OverlaysChanged));
+                  Emit(UiCommand::OverlaysChanged));
     if (s.crosshair) {
         y = Segmented(y, L"Style", {L"Cross", L"Gap", L"Dot", L"Circle"}, s.crossStyle,
-                      emit(UiCommand::OverlaysChanged));
+                      Emit(UiCommand::OverlaysChanged));
         Text(L"Color", Rect(left, y, right, y + 20), body_.Get(), kSubtle);
         y += 28;
         for (int i = 0; i < 6; ++i) {
@@ -692,40 +694,31 @@ float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
             });
         }
         y += 42;
-        y = SliderRow(y, L"Size", s.crossSize, 4, 48, L" px", emit(UiCommand::OverlaysChanged));
+        y = SliderRow(y, L"Size", s.crossSize, 4, 48, L" px", Emit(UiCommand::OverlaysChanged));
     }
 
     Text(L"Image overlay", Rect(left, y, right, y + 20), body_.Get(), kSubtle);
     y += 26;
     if (!s.overlayImage.empty()) {
-        const size_t slash = s.overlayImage.find_last_of(L"\\/");
-        const std::wstring name = slash == std::wstring::npos ? s.overlayImage :
-                                  s.overlayImage.substr(slash + 1);
-        const D2D1_RECT_F file = Rect(left, y, right, y + 40);
-        Fill(file, kCard, 1.0f, 9);
-        Icon(kIconPicture, Rect(left + 8, y, left + 36, y + 40), kSubtle);
-        Text(name, Rect(left + 40, y, right - 48, y + 40), body_.Get(), kText);
-        IconButton(Rect(right - 40, y + 4, right - 4, y + 36), kIconDelete, false,
-                   emit(UiCommand::ClearOverlayImage), nullptr);
-        y += 48;
+        y = FileCard(y, s.overlayImage, kIconPicture, Emit(UiCommand::ClearOverlayImage));
         y = Segmented(y, L"Position", {L"Fill", L"\x2196", L"\x2197", L"\x2199", L"\x2198"},
-                      s.overlayPos, emit(UiCommand::OverlaysChanged));
+                      s.overlayPos, Emit(UiCommand::OverlaysChanged));
         if (s.overlayPos != 0)
-            y = SliderRow(y, L"Size", s.overlayScale, 5, 100, L"%", emit(UiCommand::OverlaysChanged));
-        y = SliderRow(y, L"Opacity", s.overlayOpacity, 5, 100, L"%", emit(UiCommand::OverlaysChanged));
+            y = SliderRow(y, L"Size", s.overlayScale, 5, 100, L"%", Emit(UiCommand::OverlaysChanged));
+        y = SliderRow(y, L"Opacity", s.overlayOpacity, 5, 100, L"%", Emit(UiCommand::OverlaysChanged));
     } else {
         Button(Rect(left, y, right, y + 40), L"Choose image (PNG, JPG)...", kIconPicture,
-               emit(UiCommand::ChooseOverlayImage));
+               Emit(UiCommand::ChooseOverlayImage));
         y += 52;
     }
 
     // Window.
     y = SectionTitle(y, L"WINDOW");
     y = ToggleRow(y, L"Always on top", L"Keep the game above other windows", s.alwaysOnTop,
-                  emit(UiCommand::AlwaysOnTopChanged));
+                  Emit(UiCommand::AlwaysOnTopChanged));
     bool fullscreen = info.fullscreen;
     y = ToggleRow(y, L"Fullscreen", L"Lowest latency: frames go straight to the display",
-                  fullscreen, emit(UiCommand::ToggleFullscreen));
+                  fullscreen, Emit(UiCommand::ToggleFullscreen));
 
     y = SectionTitle(y, L"SHORTCUTS");
     Text(L"F11  Fullscreen     Tab  Settings     M  Mute\n"
@@ -967,8 +960,7 @@ void Ui::StickView(const D2D1_RECT_F& r, float x, float y, const wchar_t* label)
 
 float Ui::DrawControllerTab(float y, Settings& s, const UiInfo& info) {
     const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
-    auto emit = [this](UiCommand c, int i = 0) { return [this, c, i] { events_.push_back({c, i}); }; };
-    const auto changed = emit(UiCommand::InputChanged);
+    const auto changed = Emit(UiCommand::InputChanged);
     InputSettings& in = s.input;
     const RpStatus& rp = info.rp;
 
@@ -1004,10 +996,10 @@ float Ui::DrawControllerTab(float y, Settings& s, const UiInfo& info) {
         const bool busy = rp.state != RpState::Disconnected && rp.state != RpState::NotPaired;
         if (busy)
             Button(Rect(left, y, left + half, y + 38), L"Disconnect", kIconLink,
-                   emit(UiCommand::RpDisconnect));
+                   Emit(UiCommand::RpDisconnect));
         else
             Button(Rect(left, y, left + half, y + 38), L"Connect", kIconLink,
-                   emit(UiCommand::RpConnect), true);
+                   Emit(UiCommand::RpConnect), true);
         Button(Rect(left + half + 8, y, right, y + 38), showPairForm_ ? L"Hide pairing" : L"Pair again",
                0, [this] { showPairForm_ = !showPairForm_; });
         y += 50;
@@ -1019,7 +1011,7 @@ float Ui::DrawControllerTab(float y, Settings& s, const UiInfo& info) {
                          L"(Windows DPAPI) for your Windows account only.", kSubtle, 18);
         Button(Rect(left, y, right, y + 38),
                rp.discovering ? L"Searching\x2026" : L"Find PS5 on this network", kIconSearch,
-               emit(UiCommand::RpDiscover));
+               Emit(UiCommand::RpDiscover));
         y += 48;
         for (const FoundConsole& c : rp.found) {
             const std::wstring label =
@@ -1031,14 +1023,14 @@ float Ui::DrawControllerTab(float y, Settings& s, const UiInfo& info) {
         y = TextField(y, L"PSN account ID", pair_.account, 1,
                       L"12-character code ending in = (or decimal ID)");
         y = TextField(y, L"PIN from the PS5", pair_.pin, 2, L"8 digits");
-        Button(Rect(left, y, right, y + 40), L"Pair with PS5", kIconLink, emit(UiCommand::RpPair), true);
+        Button(Rect(left, y, right, y + 40), L"Pair with PS5", kIconLink, Emit(UiCommand::RpPair), true);
         y += 50;
         y = Paragraph(y, L"Your account ID is not your sign-in name. Find it with chiaki-ng's "
                          L"\"PSN account ID\" helper or a PSN account-ID lookup, and pair with the PSN "
                          L"account you play with on the PS5.", kFaint, 18);
     }
     if (rp.paired) {
-        Button(Rect(left, y, right, y + 36), L"Forget this PS5", kIconDelete, emit(UiCommand::RpForget));
+        Button(Rect(left, y, right, y + 36), L"Forget this PS5", kIconDelete, Emit(UiCommand::RpForget));
         y += 46;
     }
     y = ToggleRow(y, L"Reconnect automatically", L"Retry after drops, PS5 restarts and rest mode",
@@ -1052,7 +1044,7 @@ float Ui::DrawControllerTab(float y, Settings& s, const UiInfo& info) {
     Button(Rect(left, y, right, y + 42),
            info.inputCaptured ? L"Captured \x2014 press F8 or Esc to release"
                               : L"Capture mouse & keyboard (F8)",
-           kIconMouse, emit(UiCommand::CaptureInput), in.enabled);
+           kIconMouse, Emit(UiCommand::CaptureInput), in.enabled);
     y += 54;
 
     AimSettings& a = in.aim;
@@ -1310,25 +1302,26 @@ float Ui::FileRow(float y, const std::wstring& label, const std::wstring& path, 
     const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
     Text(label, Rect(left, y, right, y + 20), body_.Get(), kSubtle);
     y += 26;
-    if (!path.empty()) {
-        const size_t slash = path.find_last_of(L"\\/");
-        const std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
-        const D2D1_RECT_F file = Rect(left, y, right, y + 40);
-        Fill(file, kCard, 1.0f, 9);
-        Icon(kIconFile, Rect(left + 8, y, left + 36, y + 40), kSubtle);
-        Text(name, Rect(left + 40, y, right - 48, y + 40), body_.Get(), kText);
-        IconButton(Rect(right - 40, y + 4, right - 4, y + 36), kIconDelete, false,
-                   [this, index] { events_.push_back({UiCommand::ClearEngineFile, index}); }, nullptr);
-        return y + 48;
-    }
+    if (!path.empty()) return FileCard(y, path, kIconFile, Emit(UiCommand::ClearEngineFile, index));
     Button(Rect(left, y, right, y + 40), L"Choose engine or model\x2026", kIconFile,
-           [this, index] { events_.push_back({UiCommand::ChooseEngineFile, index}); });
+           Emit(UiCommand::ChooseEngineFile, index));
     return y + 52;
 }
 
+// A chosen file: icon, file name and a remove button.
+float Ui::FileCard(float y, const std::wstring& path, wchar_t icon, std::function<void()> clear) {
+    const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
+    const size_t slash = path.find_last_of(L"\\/");
+    const std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    Fill(Rect(left, y, right, y + 40), kCard, 1.0f, 9);
+    Icon(icon, Rect(left + 8, y, left + 36, y + 40), kSubtle);
+    Text(name, Rect(left + 40, y, right - 48, y + 40), body_.Get(), kText);
+    IconButton(Rect(right - 40, y + 4, right - 4, y + 36), kIconDelete, false, std::move(clear), nullptr);
+    return y + 48;
+}
+
 float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
-    auto emit = [this](UiCommand c, int i = 0) { return [this, c, i] { events_.push_back({c, i}); }; };
-    const auto changed = emit(UiCommand::ExperimentalChanged);
+    const auto changed = Emit(UiCommand::ExperimentalChanged);
 
     y = Notice(y, L"Work in progress. These can add delay, use a lot of GPU memory, or fail to "
                   L"start. NIRE and RIFE switch off every time DirectView starts.",
@@ -1347,10 +1340,10 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
         if (n.tileMode == 2) {
             y = SliderRow(y, L"Tile size", n.tileSize, 128, 1024, L" px", changed);
             y = SliderRow(y, L"Tile overlap", n.tileOverlap, 0, 128, L" px", changed);
-    }
-    y = ToggleRow(y, L"Temporal reconstruction (NIRE-T1)",
-                  L"Uses one previous frame; needs a T1 model", n.temporal, changed);
-    y = ToggleRow(y, L"Show NIRE timings in overlay", L"", n.showTimings, changed);
+        }
+        y = ToggleRow(y, L"Temporal reconstruction (NIRE-T1)",
+                      L"Uses one previous frame; needs a T1 model", n.temporal, changed);
+        y = ToggleRow(y, L"Show NIRE timings in overlay", L"", n.showTimings, changed);
     }
 
     // ------------------------------------------------ frame generation

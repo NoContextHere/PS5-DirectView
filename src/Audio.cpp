@@ -288,12 +288,12 @@ void AudioPassthrough::Worker(std::wstring videoLink) {
             REFERENCE_TIME capPeriod = 0, renPeriod = 0;
             capture->GetDevicePeriod(&capPeriod, nullptr);
             render->GetDevicePeriod(&renPeriod, nullptr);
-            // Jitter cushion between the two clocks: about one capture period.
-            // Anything queued beyond 2x is dropped, so latency never creeps
-            // up from clock drift between the card and the output device.
-            // Adaptive jitter buffer: starts at one capture period, grows
-            // 2 ms on every underrun (max 60 ms) and shrinks 1 ms after each
-            // 20 s without one, settling at the smallest glitch-free size.
+            // Adaptive jitter buffer between the two clocks: starts just above
+            // one device period, grows 2 ms on every underrun (max 60 ms) and
+            // shrinks 1 ms after each 20 s without one, settling at the
+            // smallest glitch-free size. Anything queued beyond about 2x the
+            // target is skipped, so latency never creeps up from clock drift
+            // between the card and the output device.
             const size_t minTarget = std::max<size_t>(
                 static_cast<size_t>(rate * std::max(capPeriod, renPeriod) / 1e7), 64);
             const size_t maxTarget = static_cast<size_t>(rate * 0.060);

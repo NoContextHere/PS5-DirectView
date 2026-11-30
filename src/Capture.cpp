@@ -13,9 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstring>
 #include <iomanip>
-#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -34,7 +32,7 @@ std::wstring HResultText(HRESULT hr) {
 void Check(HRESULT hr, const wchar_t* where) {
     if (FAILED(hr)) {
         std::wstring message = std::wstring(where) + L" failed: " + HResultText(hr);
-        throw std::runtime_error(std::string(message.begin(), message.end()));
+        throw std::runtime_error(dvlog::Utf8(message));
     }
 }
 
@@ -100,7 +98,8 @@ long long ModeScore(const NativeMode& mode) {
     else if (pixels > 0) score += 100'000; // avoid 4K input on cheap adapters
     // Tie-break close modes by nominal FPS, then prefer uncompressed formats.
     score += static_cast<long long>(std::clamp(mode.fps, 0.0, 240.0) * 100.0);
-    if (IsUncompressed(mode.subtype)) score += 500;    if (mode.subtype == MFVideoFormat_NV12 || mode.subtype == MFVideoFormat_YUY2)
+    if (IsUncompressed(mode.subtype)) score += 500;
+    if (mode.subtype == MFVideoFormat_NV12 || mode.subtype == MFVideoFormat_YUY2)
         score += 100; // GPU converts these; RGB32 costs twice the bandwidth.
     return score;
 }
@@ -326,15 +325,18 @@ FrameFormat Negotiate(IMFSourceReader* reader, bool gpu, GUID& nativeSubtype) {
         "or video processor. Try another USB 3.0 port or capture device.");
 }
 
+const wchar_t* NativeName(const GUID& subtype, const wchar_t* fallback) {
+    return subtype == MFVideoFormat_MJPG ? L"MJPEG" :
+           subtype == MFVideoFormat_YUY2 ? L"YUY2" :
+           subtype == MFVideoFormat_NV12 ? L"NV12" : fallback;
+}
+
 std::wstring ShortDescribe(const FrameFormat& format, const GUID& nativeSubtype,
                           const wchar_t* decodePath) {
     std::wostringstream s;
     s << format.width << L"\x00D7" << format.height << L"  \x00B7  "
       << static_cast<int>(format.fps + 0.5) << L" fps  \x00B7  "
-      << (nativeSubtype == MFVideoFormat_MJPG ? L"MJPEG" :
-          nativeSubtype == MFVideoFormat_YUY2 ? L"YUY2" :
-          nativeSubtype == MFVideoFormat_NV12 ? L"NV12" : L"Video")
-      << L"  \x00B7  " << decodePath;
+      << NativeName(nativeSubtype, L"Video") << L"  \x00B7  " << decodePath;
     return s.str();
 }
 
@@ -345,10 +347,7 @@ std::wstring Describe(const FrameFormat& format, const GUID& nativeSubtype,
     detail << L"Capturing " << format.width << L"x" << format.height
            << L" (source " << std::fixed << std::setprecision(1)
            << format.fps << L" fps "
-           << (nativeSubtype == MFVideoFormat_MJPG ? L"MJPEG" :
-               nativeSubtype == MFVideoFormat_YUY2 ? L"YUY2" :
-               nativeSubtype == MFVideoFormat_NV12 ? L"NV12" : L"other")
-           << L" -> "
+           << NativeName(nativeSubtype, L"other") << L" -> "
            << (format.pixel == PixelFormat::YUY2 ? L"YUY2" :
                format.pixel == PixelFormat::NV12 ? L"NV12" : L"RGB32")
            << L", " << decodePath << L")";
@@ -542,8 +541,11 @@ void CaptureService::Worker(std::wstring link) {
             // GPU-decoded frames come back as IMFDXGIBuffer textures.
             const wchar_t* decodePath = L"starting";
             bool pathKnown = false;
-            SetStatus(Describe(format, nativeSubtype, decodePath, fileMode));
-                            SetSignal(ShortDescribe(format, nativeSubtype, decodePath));
+            const auto publishFormat = [&] {
+                SetStatus(Describe(format, nativeSubtype, decodePath, fileMode));
+                SetSignal(ShortDescribe(format, nativeSubtype, decodePath));
+            };
+            publishFormat();
 
             // Decoded file samples can arrive much faster than real-time. Pace
             // them using file timestamps so the FPS counter represents actual
@@ -619,8 +621,7 @@ void CaptureService::Worker(std::wstring link) {
                              changed.width, changed.height, changed.fps, PixelName(changed.pixel),
                              outputReset ? " (output type restored)" : "");
                     format = changed;
-                    SetStatus(Describe(format, nativeSubtype, decodePath, fileMode));
-                            SetSignal(ShortDescribe(format, nativeSubtype, decodePath));
+                    publishFormat();
                     // If we changed the reader's output type explicitly,
                     // samples returned during the transition may be in the
                     // old format. Drop this one and read the next sample.
@@ -669,8 +670,7 @@ void CaptureService::Worker(std::wstring link) {
                                      SUCCEEDED(sample->GetUINT64(MFSampleExtension_DeviceTimestamp, &probe))
                                          ? "yes (USB latency is measured)"
                                          : "no (USB latency can't be measured on this card)");
-                            SetStatus(Describe(format, nativeSubtype, decodePath, fileMode));
-                            SetSignal(ShortDescribe(format, nativeSubtype, decodePath));
+                            publishFormat();
                         }
                         frame.sample = sample;
                         frame.format = format;

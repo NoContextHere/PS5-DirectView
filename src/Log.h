@@ -74,9 +74,6 @@ PathString LogDirectory();    // ...\logs
 PathString CrashDirectory();  // ...\crashes
 PathString CurrentLogPath();
 
-// Lines dropped because the writer could not keep up (ring overrun).
-std::uint64_t LostLines() noexcept;
-
 #ifdef _WIN32
 std::string Utf8(const std::wstring& text);
 std::string Utf8(const wchar_t* text);

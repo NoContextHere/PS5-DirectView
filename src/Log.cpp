@@ -311,8 +311,6 @@ bool WriteCrashNotice(const char* text, int timeoutMs) noexcept {
     return s.flushed.wait_until(lock, deadline, [&] { return s.durable >= target; });
 }
 
-std::uint64_t LostLines() noexcept { return S().lost.load(); }
-
 PathString DataDirectory() { return S().dataDir; }
 PathString LogDirectory() { return S().logDir; }
 PathString CrashDirectory() { return S().crashDir; }

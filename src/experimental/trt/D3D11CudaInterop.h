@@ -47,7 +47,7 @@ private:
 };
 
 // Maps a set of registered textures for the lifetime of this object and
-// exposes each as a cudaArray_t (mip 0) and a surface object for kernels.
+// exposes each (mip 0) as a surface object for kernels.
 // Construct, enqueue CUDA work on `stream`, then let it go out of scope.
 class MappedTextures {
 public:
@@ -56,11 +56,9 @@ public:
     MappedTextures(const MappedTextures&) = delete;
     MappedTextures& operator=(const MappedTextures&) = delete;
 
-    cudaArray_t Array(size_t i) const { return arrays_[i]; }
     cudaSurfaceObject_t Surface(size_t i) const { return surfaces_[i]; }
 private:
     std::vector<cudaGraphicsResource_t> resources_;
-    std::vector<cudaArray_t> arrays_;
     std::vector<cudaSurfaceObject_t> surfaces_;
     cudaStream_t stream_ = nullptr;
     bool mapped_ = false;

@@ -36,22 +36,16 @@ public:
     float Dpi() const { return dpi_; }
     bool HasImage() const { return hasImage_; }
     void SetVSync(bool enabled) { vsync_ = enabled; }
-    bool VSync() const { return vsync_; }
-    bool TearingSupported() const { return allowTearing_; }
     IMFDXGIDeviceManager* DeviceManager() const { return deviceManager_.Get(); }
     void SetRangeOverride(int mode) { rangeOverride_ = mode; paramsDirty_ = true; }
-    int RangeOverride() const { return rangeOverride_; }
     void SetSharpness(float amount) { sharpness_ = amount; paramsDirty_ = true; }
-    float Sharpness() const { return sharpness_; }
 
     // Experimental stages (src/experimental). Null = off, which is the
     // default and leaves the classic pipeline byte-for-byte unchanged. While
     // either stage is set, the built-in 30-in-60 interpolation is bypassed.
     ID3D11Device* Device() const { return device_.Get(); }
     void SetUpscaleStage(std::unique_ptr<IUpscaleStage> stage);
-    IUpscaleStage* UpscaleStage() const { return upscaleStage_.get(); }
     void SetFrameGenStage(std::unique_ptr<IFrameGenStage> stage);
-    IFrameGenStage* FrameGenStage() const { return frameGenStage_.get(); }
     // Frame-generation pacing hook for the main loop's wait (null = none).
     HANDLE PacingTimer() const { return frameGenStage_ ? frameGenStage_->PacingTimer() : nullptr; }
     void OnPacingTimer();
@@ -176,12 +170,8 @@ public:
     float Dpi() const { return dpi_; }
     bool HasImage() const { return hasImage_; }
     void SetVSync(bool enabled) { vsync_ = enabled; }
-    bool VSync() const { return vsync_; }
-    bool TearingSupported() const { return false; }
     void SetRangeOverride(int mode) { rangeOverride_ = mode; }
-    int RangeOverride() const { return rangeOverride_; }
     void SetSharpness(float amount) { sharpness_ = amount; }
-    float Sharpness() const { return sharpness_; }
 
 private:
     struct Impl;

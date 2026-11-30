@@ -21,6 +21,8 @@ endif()
 # Static CRT on Windows for a single self-contained exe.
 if(PS5DV_WIN)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  # Windows header configuration shared by the app and every Windows test target.
+  set(PS5DV_WIN_DEFS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 endif()
 
 # macOS: target modern Apple frameworks; universal build (arm64 + x86_64).
@@ -97,7 +99,7 @@ if(PS5DV_WIN)
   add_executable(PS5DirectView WIN32 ${PS5DV_SHARED_SRC} ${PS5DV_EXPERIMENTAL_SRC})
   target_include_directories(PS5DirectView PRIVATE src)
   target_compile_definitions(PS5DirectView PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00
+    ${PS5DV_WIN_DEFS}
     PS5DV_VERSION="${PROJECT_VERSION}"
     $<$<BOOL:${DIRECTVIEW_ENABLE_NIRE}>:DIRECTVIEW_NIRE_BUILT>
     $<$<BOOL:${DIRECTVIEW_ENABLE_RIFE}>:DIRECTVIEW_RIFE_BUILT>)
@@ -134,7 +136,6 @@ if(PS5DV_MAC)
   )
 
   add_executable(PS5DirectView MACOSX_BUNDLE ${PS5DV_SHARED_SRC} ${PS5DV_MAC_SRC})
-  target_compile_features(PS5DirectView PRIVATE cxx_std_20)
   target_compile_options(PS5DirectView PRIVATE
     -Wall -Wno-unused-parameter -Wno-deprecated-declarations)
   foreach(_src IN LISTS PS5DV_MAC_SRC)
@@ -183,7 +184,7 @@ if(PS5DV_MAC)
     MACOSX_BUNDLE_BUNDLE_NAME "PS5 DirectView"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-    MACOSX_BUNDLE_COPYRIGHT "MIT"
+    MACOSX_BUNDLE_COPYRIGHT "AGPL-3.0"
   )
 endif()
 
@@ -199,8 +200,7 @@ add_executable(InputTests EXCLUDE_FROM_ALL
 target_include_directories(InputTests PRIVATE src)
 target_compile_features(InputTests PRIVATE cxx_std_20)
 if(PS5DV_WIN)
-  target_compile_definitions(InputTests PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+  target_compile_definitions(InputTests PRIVATE ${PS5DV_WIN_DEFS})
   target_compile_options(InputTests PRIVATE /W4 /EHsc /utf-8 /permissive-)
   target_link_libraries(InputTests PRIVATE advapi32 user32)
 endif()
@@ -222,8 +222,7 @@ if(PS5DV_WIN)
   )
   target_include_directories(RemotePlayProbe PRIVATE src)
   target_compile_features(RemotePlayProbe PRIVATE cxx_std_20)
-  target_compile_definitions(RemotePlayProbe PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+  target_compile_definitions(RemotePlayProbe PRIVATE ${PS5DV_WIN_DEFS})
   target_compile_options(RemotePlayProbe PRIVATE /W4 /EHsc /utf-8 /permissive-)
   target_link_libraries(RemotePlayProbe PRIVATE chiaki_core crypt32 advapi32 user32 shell32 ole32)
 endif()
@@ -232,8 +231,7 @@ add_executable(ExperimentalTests EXCLUDE_FROM_ALL tests/ExperimentalTests.cpp)
 target_include_directories(ExperimentalTests PRIVATE src)
 target_compile_features(ExperimentalTests PRIVATE cxx_std_20)
 if(PS5DV_WIN)
-  target_compile_definitions(ExperimentalTests PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+  target_compile_definitions(ExperimentalTests PRIVATE ${PS5DV_WIN_DEFS})
   target_compile_options(ExperimentalTests PRIVATE /EHsc /utf-8)
 endif()
 
@@ -258,8 +256,7 @@ if(PS5DV_WIN)
     tests/RendererFrameGenerationTests.cpp src/Renderer.cpp src/Log.cpp)
   target_include_directories(RendererFrameGenerationTests PRIVATE src)
   target_compile_features(RendererFrameGenerationTests PRIVATE cxx_std_20)
-  target_compile_definitions(RendererFrameGenerationTests PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+  target_compile_definitions(RendererFrameGenerationTests PRIVATE ${PS5DV_WIN_DEFS})
   target_compile_options(RendererFrameGenerationTests PRIVATE /EHsc /utf-8)
   target_link_libraries(RendererFrameGenerationTests PRIVATE
     mfplat mfreadwrite mf mfuuid d3d11 dxgi d3dcompiler d2d1 dwrite

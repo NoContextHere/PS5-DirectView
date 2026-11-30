@@ -48,6 +48,16 @@ std::wstring NarrowToWide(const std::string& text) {
     return output;
 }
 
+// Writes the crash report and builds the text shown in the fatal-error box.
+std::wstring FatalErrorText(const char* what) {
+    const std::wstring report = dvcrash::ReportFatal(what);
+    return NarrowToWide(what) + L"\n\nA crash report and dump were saved:\n" + report +
+           L"\n\nSession log:\n" + dvlog::CurrentLogPath();
+}
+
+constexpr wchar_t kVideoFileFilter[] =
+    L"Video files (*.mp4;*.mov;*.wmv;*.mkv)\0*.mp4;*.mov;*.wmv;*.mkv\0All files\0*.*\0";
+
 const char* StageStateName(StageState state) {
     switch (state) {
         case StageState::Unavailable: return "unavailable";
@@ -266,14 +276,13 @@ public:
     }
 
     int Run(HINSTANCE instance) {
-        instance_ = instance;
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         BoostProcess();
         settings_ = LoadSettings();
 
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
-        wc.hInstance = instance_;
+        wc.hInstance = instance;
         wc.lpszClassName = L"PS5DirectViewWindow";
         wc.lpfnWndProc = &App::WndProc;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -284,7 +293,7 @@ public:
 
         hwnd_ = CreateWindowExW(0, wc.lpszClassName, L"PS5 DirectView",
             WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1300, 780,
-            nullptr, nullptr, instance_, this);
+            nullptr, nullptr, instance, this);
         if (!hwnd_) throw std::runtime_error("CreateWindowEx failed.");
         // Dark title bar and caption to match the UI (Windows 10 20H1+/11).
         const BOOL dark = TRUE;
@@ -481,42 +490,16 @@ private:
                  settings_.nire.temporal ? 1 : 0, settings_.rife.enabled ? "ON" : "off",
                  dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.precision,
                  settings_.rife.multiplier, settings_.rife.flowScale, settings_.rife.sceneChangeFallback ? 1 : 0);
-        if (!settings_.nire.enabled) {
-            if (nireStage_) { renderer_.SetUpscaleStage(nullptr); nireStage_ = nullptr; }
-        } else if (!nireStage_ || !nireStage_->Configure(settings_.nire)) {
-            renderer_.SetUpscaleStage(nullptr);
-            nireStage_ = nullptr;
-            std::wstring error;
-            const ULONGLONG started = GetTickCount64();
-            auto stage = CreateNireStage(renderer_.Device(), settings_.nire, error);
-            nireError_ = error;
-            if (stage) LOG_INFO("nire", "Stage created in %llu ms", GetTickCount64() - started);
-            else LOG_ERROR("nire", "Could not start: %s", dvlog::Utf8(error).c_str());
-            if (stage) {
-                nireStage_ = stage.get();
-                renderer_.SetUpscaleStage(std::move(stage));
-            } else {
-                settings_.nire.enabled = false;
-            }
-        }
-        if (!settings_.rife.enabled) {
-            if (rifeStage_) { renderer_.SetFrameGenStage(nullptr); rifeStage_ = nullptr; }
-        } else if (!rifeStage_ || !rifeStage_->Configure(settings_.rife)) {
-            renderer_.SetFrameGenStage(nullptr);
-            rifeStage_ = nullptr;
-            std::wstring error;
-            const ULONGLONG started = GetTickCount64();
-            auto stage = CreateRifeStage(renderer_.Device(), settings_.rife, error);
-            rifeError_ = error;
-            if (stage) LOG_INFO("rife", "Stage created in %llu ms", GetTickCount64() - started);
-            else LOG_ERROR("rife", "Could not start: %s", dvlog::Utf8(error).c_str());
-            if (stage) {
-                rifeStage_ = stage.get();
-                renderer_.SetFrameGenStage(std::move(stage));
-            } else {
-                settings_.rife.enabled = false;
-            }
-        }
+        SyncStage("nire", settings_.nire, nireStage_, nireError_,
+                  [this](const NireSettings& s, std::wstring& error) {
+                      return CreateNireStage(renderer_.Device(), s, error);
+                  },
+                  [this](std::unique_ptr<IUpscaleStage> stage) { renderer_.SetUpscaleStage(std::move(stage)); });
+        SyncStage("rife", settings_.rife, rifeStage_, rifeError_,
+                  [this](const RifeSettings& s, std::wstring& error) {
+                      return CreateRifeStage(renderer_.Device(), s, error);
+                  },
+                  [this](std::unique_ptr<IFrameGenStage> stage) { renderer_.SetFrameGenStage(std::move(stage)); });
         ApplyPicture();
     }
 
@@ -529,6 +512,40 @@ private:
             available ? std::wstring(L"Ready. Choose an engine and switch it on.")
                       : std::wstring(L"Not built into this version of DirectView yet.");
         return st;
+    }
+
+    // Brings one experimental stage in line with its settings: removes it when
+    // switched off, reconfigures it in place when it can, and otherwise
+    // recreates it. A stage that can't start switches its toggle back off.
+    template <typename StageT, typename SettingsT, typename CreateFn, typename InstallFn>
+    static void SyncStage(const char* tag, SettingsT& settings, StageT*& stage, std::wstring& lastError,
+                          CreateFn create, InstallFn install) {
+        if (!settings.enabled) {
+            if (stage) { install(nullptr); stage = nullptr; }
+            return;
+        }
+        if (stage && stage->Configure(settings)) return;
+        install(nullptr);
+        stage = nullptr;
+        std::wstring error;
+        const ULONGLONG started = GetTickCount64();
+        auto created = create(settings, error);
+        lastError = error;
+        if (!created) {
+            LOG_ERROR(tag, "Could not start: %s", dvlog::Utf8(error).c_str());
+            settings.enabled = false;
+            return;
+        }
+        LOG_INFO(tag, "Stage created in %llu ms", GetTickCount64() - started);
+        stage = created.get();
+        install(std::move(created));
+    }
+
+    StageStatus NireStatus() const {
+        return nireStage_ ? nireStage_->Status() : IdleStatus(NireBackendAvailable(), nireError_);
+    }
+    StageStatus RifeStatus() const {
+        return rifeStage_ ? rifeStage_->Status() : IdleStatus(RifeBackendAvailable(), rifeError_);
     }
 
     void ApplyAudioLevels() {
@@ -556,8 +573,7 @@ private:
                 case UiCommand::SelectDevice: ChooseDevice(e.index); break;
                 case UiCommand::RefreshDevices: RefreshDevices(); break;
                 case UiCommand::OpenTestVideo: {
-                    const auto path = PickFile(hwnd_,
-                        L"Video files (*.mp4;*.mov;*.wmv;*.mkv)\0*.mp4;*.mov;*.wmv;*.mkv\0All files\0*.*\0");
+                    const auto path = PickFile(hwnd_, kVideoFileFilter);
                     if (!path.empty()) StartTestFile(path);
                     break;
                 }
@@ -650,8 +666,8 @@ private:
         info.fpsHistory.assign(fpsHistory_.begin(), fpsHistory_.end());
         info.videoWidth = frameWidth_;
         info.videoHeight = frameHeight_;
-        info.nire = nireStage_ ? nireStage_->Status() : IdleStatus(NireBackendAvailable(), nireError_);
-        info.rife = rifeStage_ ? rifeStage_->Status() : IdleStatus(RifeBackendAvailable(), rifeError_);
+        info.nire = NireStatus();
+        info.rife = RifeStatus();
         return info;
     }
 
@@ -675,10 +691,8 @@ private:
             //   USB:  driver frame timestamp -> app receives decoded frame
             //   App:  app receives frame -> Present() returned
             const LONGLONG presented = MFGetSystemTime();
-            if (frame_.receiveTime > 0) {
-                const double appMs = static_cast<double>(presented - frame_.receiveTime) / 10'000.0;
-                if (appMs >= 0.0 && appMs < 500.0) { appSumMs_ += appMs; ++appSamples_; }
-            }
+            const double appMs = static_cast<double>(presented - frame_.receiveTime) / 10'000.0;
+            if (frame_.receiveTime > 0 && appMs >= 0.0 && appMs < 500.0) { appSumMs_ += appMs; ++appSamples_; }
             if (frame_.sampleTime > 0 && frame_.receiveTime > 0) {
                 const double usbMs = static_cast<double>(frame_.receiveTime - frame_.sampleTime) / 10'000.0;
                 if (usbMs >= 0.0 && usbMs < 500.0) { latencySumMs_ += usbMs; ++latencySamples_; }
@@ -687,7 +701,6 @@ private:
             // gap between frames arriving, and frames arriving late (> 1.5x
             // the nominal frame time).
             if (frame_.receiveTime > 0) {
-                const double appMs = static_cast<double>(presented - frame_.receiveTime) / 10'000.0;
                 if (appMs > intervalMaxAppMs_) intervalMaxAppMs_ = appMs;
                 if (lastReceiveTime_ > 0) {
                     const double gapMs = static_cast<double>(frame_.receiveTime - lastReceiveTime_) / 10'000.0;
@@ -797,8 +810,8 @@ private:
             lastRpState_ = rpStatus_.state;
             lastRpMessage_ = rpStatus_.message;
         }
-        const StageStatus nire = nireStage_ ? nireStage_->Status() : IdleStatus(NireBackendAvailable(), nireError_);
-        const StageStatus rife = rifeStage_ ? rifeStage_->Status() : IdleStatus(RifeBackendAvailable(), rifeError_);
+        const StageStatus nire = NireStatus();
+        const StageStatus rife = RifeStatus();
         LogStageChange("nire", nire, nireLog_);
         LogStageChange("rife", rife, rifeLog_);
 
@@ -820,16 +833,14 @@ private:
         const std::uint64_t droppedNow = droppedFrames_ - statsDroppedBase_;
         statsDroppedBase_ = droppedFrames_;
         char nireText[160] = "", rifeText[160] = "";
-        if (nireStage_)
-            std::snprintf(nireText, sizeof(nireText), " | NIRE %s %.2f/%.2f/%.2f ms proc %llu drop %llu %.0f MB",
-                          StageStateName(nire.state), nire.medianMs, nire.p95Ms, nire.p99Ms,
-                          static_cast<unsigned long long>(nire.processed),
-                          static_cast<unsigned long long>(nire.dropped), nire.vramMB);
-        if (rifeStage_)
-            std::snprintf(rifeText, sizeof(rifeText), " | RIFE %s %.2f/%.2f/%.2f ms proc %llu drop %llu %.0f MB",
-                          StageStateName(rife.state), rife.medianMs, rife.p95Ms, rife.p99Ms,
-                          static_cast<unsigned long long>(rife.processed),
-                          static_cast<unsigned long long>(rife.dropped), rife.vramMB);
+        const auto stageStats = [](char (&out)[160], const char* name, const StageStatus& st) {
+            std::snprintf(out, sizeof(out), " | %s %s %.2f/%.2f/%.2f ms proc %llu drop %llu %.0f MB", name,
+                          StageStateName(st.state), st.medianMs, st.p95Ms, st.p99Ms,
+                          static_cast<unsigned long long>(st.processed),
+                          static_cast<unsigned long long>(st.dropped), st.vramMB);
+        };
+        if (nireStage_) stageStats(nireText, "NIRE", nire);
+        if (rifeStage_) stageStats(rifeText, "RIFE", rife);
         LOG_INFO("stats", "in %.1f fps %ux%u | usb %.1f ms app %.2f ms (max %.1f) | gap max %.1f ms, late %u | "
                  "dropped +%llu (%llu total) | render avg: convert %.2f upscale %.2f fg %.2f present %.2f "
                  "(max %.1f) total %.2f (max %.1f) ms, %llu frames %llu presents, %s | VRAM %.0f/%.0f MB | RAM %.0f MB%s%s",
@@ -973,14 +984,14 @@ private:
             case 'O':
                 if (!ctrl) return false;
                 {
-                    const auto path = PickFile(hwnd_, L"Video files\0*.mp4;*.mov;*.wmv;*.mkv\0");
+                    const auto path = PickFile(hwnd_, kVideoFileFilter);
                     if (!path.empty()) StartTestFile(path);
                 }
                 return true;
             case VK_F6:
                 settings_.fsrUpscaling = !settings_.fsrUpscaling;
-                renderer_.SetFsrUpscaling(!renderer_.FsrUpscaling());
-                SetWindowTextW(hwnd_, renderer_.FsrUpscaling()
+                renderer_.SetFsrUpscaling(settings_.fsrUpscaling);
+                SetWindowTextW(hwnd_, settings_.fsrUpscaling
                     ? L"PS5 DirectView | FSR 1 EASU: on" : L"PS5 DirectView | FSR 1 EASU: off");
                 settingsDirty_ = true;
                 Redraw(); return true;
@@ -1175,10 +1186,7 @@ private:
             return app->Handle(hwnd, message, wparam, lparam);
         } catch (const std::exception& e) {
             LOG_ERROR("app", "Fatal error handling window message 0x%04X: %s", message, e.what());
-            const std::wstring report = dvcrash::ReportFatal(e.what());
-            const auto wide = NarrowToWide(e.what()) +
-                L"\n\nA crash report and dump were saved:\n" + report +
-                L"\n\nSession log:\n" + dvlog::CurrentLogPath();
+            const std::wstring wide = FatalErrorText(e.what());
             MessageBoxW(hwnd, wide.c_str(), L"PS5 DirectView error", MB_OK | MB_ICONERROR);
             DestroyWindow(hwnd);
             return 0;
@@ -1200,7 +1208,6 @@ private:
     unsigned intervalLateFrames_ = 0;
     bool firstFrameLogged_ = false;
 
-    HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     HANDLE frameEvent_;
     CaptureService capture_;
@@ -1295,10 +1302,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         code = app.Run(instance);
     } catch (const std::exception& e) {
         LOG_ERROR("app", "Fatal error: %s", e.what());
-        const std::wstring report = dvcrash::ReportFatal(e.what());
-        std::wstring text = NarrowToWide(e.what()) +
-            L"\n\nA crash report and dump were saved:\n" + report +
-            L"\n\nSession log:\n" + dvlog::CurrentLogPath();
+        const std::wstring text = FatalErrorText(e.what());
         MessageBoxW(nullptr, text.c_str(), L"PS5 DirectView fatal error",
                     MB_OK | MB_ICONERROR);
         code = 1;
