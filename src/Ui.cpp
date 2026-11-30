@@ -1363,7 +1363,7 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
         info.nire.state != StageState::Off && info.nire.state != StageState::Error)
         y = Paragraph(y, L"Paused while NIRE is on: the built-in interpolator only works on the "
                          L"original capture image.", kWarn, 18);
-    y = StageCard(y, L"RIFE 4.26", info.rife);
+    y = StageCard(y, L"RIFE", info.rife);
     y = ToggleRow(y, L"RIFE frame generation", L"AI in-between frames on the GPU",
                   r.enabled, [this, &s] {
                       if (s.rife.enabled) s.frameGeneration = false;
@@ -1371,15 +1371,19 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
                       events_.push_back({UiCommand::ExperimentalChanged});
                   });
     if (info.rife.available) {
-        y = FileRow(y, L"Engine or model", r.enginePath, 1);
+        y = FileRow(y, L"Model (.onnx)", r.enginePath, 1);
+        if (r.enginePath.empty())
+            y = Paragraph(y, L"With no file chosen, the default model for this GPU is used when one is "
+                             L"installed. Precision and flow scale come from the file.", kFaint, 18);
         y = Segmented(y, L"Backend", {L"TensorRT", L"CUDA (ONNX)"}, r.backend, changed);
-        y = Segmented(y, L"Precision", {L"FP16", L"FP32"}, r.precision, changed);
-        flowChoice_ = r.flowScale < 0.75f ? 1 : 0;
-        y = Segmented(y, L"Flow scale", {L"1.0  Quality", L"0.5  Speed"}, flowChoice_,
-                      [this, &s] {
-                          s.rife.flowScale = flowChoice_ == 1 ? 0.5f : 1.0f;
-                          events_.push_back({UiCommand::ExperimentalChanged});
-                      });
+        y = Segmented(y, L"Pacing", {L"Smooth", L"Low latency"}, r.pacing, changed);
+        y = Paragraph(y, r.pacing == 0
+                             ? L"Every frame is shown for the same time. Real frames wait for RIFE as well."
+                             : L"Real frames are shown on time. With a slow GPU the AI frames flash by "
+                               L"briefly and motion looks less even.",
+                      kFaint, 18);
+        y = ToggleRow(y, L"Keep still HUD sharp", L"Uses the real image where nothing moves (HUD, subtitles)",
+                      r.protectStatic, changed);
         y = ToggleRow(y, L"Scene-change fallback", L"Show the real frame on cuts instead of morphing",
                       r.sceneChangeFallback, changed);
         y = ToggleRow(y, L"Show RIFE timings in overlay", L"", r.showTimings, changed);

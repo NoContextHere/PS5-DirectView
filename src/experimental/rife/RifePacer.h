@@ -1,18 +1,25 @@
 #pragma once
-// Portable (no GPU, no OS) scheduling rules for RIFE 30 -> 60 frame generation.
+// Portable (no GPU, no OS) scheduling rules for RIFE frame generation.
 // Unit-tested in tests/RifePacingTests.cpp.
 //
 // RIFE needs both real frames before it can make the frame between them, so
-// the midpoint between N-1 and N can only be shown after N has arrived. To
-// keep output evenly spaced, the real frame N is then shown half an input
-// interval later. That half interval (~16.7 ms at 30 fps) is the unavoidable
-// frame-pairing delay; inference time adds to the midpoint, not on top of it,
-// as long as inference finishes inside the half interval.
+// the midpoint between pictures N-1 and N can only be shown after N has
+// arrived and inference has finished. Two ways to place the frames:
 //
-// Latest-frame policy: nothing is ever queued. If frame N+1 arrives while
-// N's real present is still pending, N is presented at once and N+1 is
-// handled immediately, so a slow GPU drops generated frames rather than
-// building latency.
+//  * Smooth (default): the midpoint is shown a fixed delay D after N arrives
+//    and N half a picture interval after that, so every output frame is on
+//    screen for the same time. D follows the measured inference time (90th
+//    percentile + 1 ms), so real frames wait D + half an interval.
+//  * Low latency: the midpoint is shown as soon as it is ready and N half an
+//    interval after it arrived, as if there were no inference. Real frames
+//    wait only half an interval, but when inference is slow the midpoint is
+//    on screen for less time than the real frame (uneven motion).
+//
+// Latest-frame policy: nothing is ever queued. When picture N+1 arrives
+// while N still has presents pending, a midpoint that was not shown yet is
+// dropped and N is shown at once, so a slow GPU drops generated frames
+// instead of building up delay. A midpoint that would be ready later than
+// 90% of the half interval is dropped too.
 
 #include <algorithm>
 #include <cmath>
@@ -20,100 +27,16 @@
 
 namespace rife {
 
-// Which capture cadence the incoming frames follow.
-enum class InputCadence {
-    Unsupported,   // RIFE passes frames straight through (no generation)
-    Native30,      // capture delivers ~30 fps: generate on arrival, timed present
-    Doubled60,     // 60 Hz capture carrying 30 fps content (existing 30-in-60 mode)
-};
+enum class PacingMode { Smooth = 0, LowLatency = 1 };
 
-inline InputCadence ClassifyCadence(double captureFps) {
-    if (!std::isfinite(captureFps)) return InputCadence::Unsupported;
-    if (captureFps >= 29.0 && captureFps <= 31.0) return InputCadence::Native30;
-    if (captureFps >= 59.0 && captureFps <= 61.0) return InputCadence::Doubled60;
-    return InputCadence::Unsupported;
-}
+// ------------------------------------------------------------- cadence
 
-struct PacerConfig {
-    // Low-latency mode shows the real frame as soon as a minimum gap after the
-    // midpoint has passed, instead of at the even half-interval slot. Lower
-    // delay, less even pacing.
-    bool lowLatency = false;
-    double minGapMs = 4.0;          // never present two frames closer than this
-    // A midpoint that is ready later than this share of the half interval
-    // after its real frame arrived is dropped (the real frame is shown
-    // instead), because showing it would push every following frame late.
-    double maxInferenceShare = 0.9;
-};
-
-class RifePacer {
-public:
-    struct OnFrameResult {
-        bool flushPendingReal = false; // present the previous real frame now, first
-        bool interpolate = false;      // run RIFE(prev, cur) and present the midpoint
-        bool presentRealNow = false;   // no midpoint: present cur immediately
-    };
-
-    explicit RifePacer(PacerConfig config = {}) : config_(config) {}
-    void SetConfig(const PacerConfig& c) { config_ = c; }
-    const PacerConfig& Config() const { return config_; }
-
-    void Reset() {
-        havePrev_ = false; pendingReal_ = false; lastArrival_ = -1.0;
-        intervalMs_ = kDefaultInterval; lastPresent_ = -1e9;
-    }
-
-    // A real frame arrived (Native30 cadence). sceneCut: the caller's cheap
-    // difference test said the two frames are unrelated.
-    OnFrameResult OnFrame(double nowMs, std::uint64_t sequence, bool sceneCut) {
-        OnFrameResult r;
-        if (pendingReal_) { r.flushPendingReal = true; pendingReal_ = false; }
-        const bool consecutive = havePrev_ && sequence == prevSequence_ + 1;
-        if (lastArrival_ >= 0.0 && consecutive) {
-            const double d = nowMs - lastArrival_;
-            // Ignore gaps outside 20..50 ms (pauses, drops) for the estimate.
-            if (d > 20.0 && d < 50.0) intervalMs_ += 0.1 * (d - intervalMs_);
-        }
-        lastArrival_ = nowMs;
-        prevSequence_ = sequence;
-        havePrev_ = true;
-        if (!consecutive || sceneCut) { r.presentRealNow = true; ++skipped_; return r; }
-        r.interpolate = true;
-        return r;
-    }
-
-    // Midpoint finished at readyMs (after OnFrame said interpolate). Returns
-    // false if it is too late to be useful: present the real frame instead.
-    bool MidpointReady(double arrivalMs, double readyMs) {
-        const double half = intervalMs_ * 0.5;
-        if (readyMs - arrivalMs > half * config_.maxInferenceShare) { ++late_; return false; }
-        return true;
-    }
-
-    // Called right after the midpoint was presented at presentedMs; returns
-    // when the real frame should be presented.
-    double ScheduleReal(double arrivalMs, double presentedMs) {
-        pendingReal_ = true;
-        lastPresent_ = presentedMs;
-        const double earliest = presentedMs + config_.minGapMs;
-        if (config_.lowLatency) return earliest;
-        return std::max(earliest, arrivalMs + intervalMs_ * 0.5);
-    }
-
-    // The scheduled real present happened (timer fired).
-    void RealPresented(double presentedMs) { pendingReal_ = false; lastPresent_ = presentedMs; }
-
-    bool PendingReal() const { return pendingReal_; }
-    double IntervalMs() const { return intervalMs_; }
-    std::uint64_t SkippedPairs() const { return skipped_; }
-    std::uint64_t LateMidpoints() const { return late_; }
-
-private:
-    static constexpr double kDefaultInterval = 1000.0 / 30.0;
-    PacerConfig config_;
-    bool havePrev_ = false, pendingReal_ = false;
-    std::uint64_t prevSequence_ = 0, skipped_ = 0, late_ = 0;
-    double lastArrival_ = -1.0, intervalMs_ = kDefaultInterval, lastPresent_ = -1e9;
+// What the 30-in-60 detector sees in a 50/60/100/120 Hz capture.
+enum class PhaseState {
+    Locking,  // not enough frames measured yet
+    Static,   // nothing is moving
+    FullRate, // every capture frame brings a new picture (60 fps game in 60 Hz)
+    HalfRate, // every other capture frame is new (30 fps game in 60 Hz)
 };
 
 // 60 Hz capture carrying 30 fps content: each game frame arrives twice.
@@ -130,43 +53,207 @@ public:
         e += 0.25 * (meanDiff - e);
         if (count_ < 1000) ++count_;
     }
-    // Parity (0/1) of the frames that carry new game frames, or -1 when the
-    // signal is not clearly 30-in-60 (static image, 60 fps game, or still
-    // locking: then frames pass through untouched).
-    int NewContentParity() const {
-        if (count_ < 8) return -1;
-        const int hi = ema_[1] > ema_[0] ? 1 : 0;
-        const double h = ema_[hi], l = ema_[1 - hi];
-        if (h < 0.3) return -1;            // nothing is moving
-        if (h < 4.0 * l + 0.2) return -1;  // both parities change: real 60 fps
-        return hi;
+    PhaseState State() const {
+        if (count_ < 8) return PhaseState::Locking;
+        const double h = ema_[HighParity()], l = ema_[1 - HighParity()];
+        if (h < 0.3) return PhaseState::Static;
+        if (h < 4.0 * l + 0.2) return PhaseState::FullRate; // both parities change
+        return PhaseState::HalfRate;
     }
+    // Parity (0/1) of the frames that carry new game frames, or -1 unless
+    // the signal is clearly half-rate (30 fps game in 60 Hz).
+    int NewContentParity() const { return State() == PhaseState::HalfRate ? HighParity() : -1; }
+
 private:
+    int HighParity() const { return ema_[1] > ema_[0] ? 1 : 0; }
     double ema_[2]{};
     int count_ = 0;
 };
 
-// Fixed-size ring of timings with p50/p95/p99, for the Experimental tab.
-// Not thread-safe; owned by the render thread.
-class TimingStats {
-public:
-    static constexpr int kCapacity = 512;
-    void Add(double ms) { values_[next_] = ms; next_ = (next_ + 1) % kCapacity; count_ = std::min(count_ + 1, kCapacity); }
-    void Clear() { next_ = 0; count_ = 0; }
-    int Count() const { return count_; }
-    double Percentile(double p) const {
-        if (!count_) return 0.0;
-        double sorted[kCapacity];
-        std::copy(values_, values_ + count_, sorted);
-        std::sort(sorted, sorted + count_);
-        const double rank = std::clamp(p, 0.0, 1.0) * (count_ - 1);
-        const int lo = static_cast<int>(rank);
-        const int hi = std::min(lo + 1, count_ - 1);
-        return sorted[lo] + (sorted[hi] - sorted[lo]) * (rank - lo);
+enum class CadenceKind {
+    PassThrough, // no generation; CadenceDecision::why says why
+    EveryFrame,  // every capture frame is a new picture: output 2x the capture rate
+    Alternate,   // every other capture frame is new: output = capture rate
+};
+
+struct CadenceDecision {
+    CadenceKind kind = CadenceKind::PassThrough;
+    double pictureIntervalMs = 0; // time between new pictures
+    double outputFps = 0;
+    const char* why = "";         // PassThrough reason, a static string
+};
+
+// Capture rates where some captured frames may be repeats of the game's
+// previous frame, so the phase detector has to decide.
+inline bool NeedsPhaseDetection(double captureFps) {
+    return (captureFps >= 47.0 && captureFps <= 62.0) || (captureFps >= 95.0 && captureFps <= 122.0);
+}
+
+// displayHz: refresh rate of the monitor showing DirectView (0 = unknown,
+// treated as 60). Generation is only offered where the display can show it.
+inline CadenceDecision DecideCadence(double captureFps, PhaseState phase, double displayHz) {
+    CadenceDecision d;
+    if (!std::isfinite(captureFps) || captureFps <= 0) { d.why = "Measuring the capture frame rate."; return d; }
+    const double display = displayHz > 0 ? displayHz : 60.0;
+    if (captureFps >= 23.0 && captureFps <= 31.5) { // 24 / 25 / 30 fps capture
+        if (2.0 * captureFps > display + 1.5) {
+            d.why = "The display refreshes too slowly to show twice the capture rate.";
+            return d;
+        }
+        d.kind = CadenceKind::EveryFrame;
+        d.pictureIntervalMs = 1000.0 / captureFps;
+        d.outputFps = 2.0 * captureFps;
+        return d;
     }
+    if (NeedsPhaseDetection(captureFps)) {
+        switch (phase) {
+        case PhaseState::Locking:
+            d.why = "Measuring the game's frame rate inside the capture signal.";
+            return d;
+        case PhaseState::Static:
+            d.why = "Nothing is moving: passing frames through.";
+            return d;
+        case PhaseState::HalfRate:
+            if (captureFps > display + 1.5) {
+                d.why = "The display refreshes slower than the capture.";
+                return d;
+            }
+            d.kind = CadenceKind::Alternate;
+            d.pictureIntervalMs = 2000.0 / captureFps;
+            d.outputFps = captureFps;
+            return d;
+        case PhaseState::FullRate:
+            if (2.0 * captureFps > display + 2.0) {
+                d.why = captureFps < 70.0
+                    ? "The game already runs at the capture rate (60 fps). Doubling it needs a 120 Hz or faster display."
+                    : "The game already runs at the capture rate. Doubling it needs a display twice as fast.";
+                return d;
+            }
+            d.kind = CadenceKind::EveryFrame;
+            d.pictureIntervalMs = 1000.0 / captureFps;
+            d.outputFps = 2.0 * captureFps;
+            return d;
+        }
+    }
+    d.why = "This capture frame rate is not supported (needs 24-30, 50/60 or 100/120 fps).";
+    return d;
+}
+
+// ------------------------------------------------------------- pacing
+
+struct PacerConfig {
+    PacingMode mode = PacingMode::Smooth;
+    double minGapMs = 3.0;          // never present two frames closer than this
+    double maxInferenceShare = 0.9; // midpoint later than this share of the half interval is dropped
+    double smoothMarginMs = 1.0;    // Smooth: added to the 90th percentile inference time
+};
+
+class FramePacer {
+public:
+    explicit FramePacer(PacerConfig config = {}) : config_(config) {}
+    void SetConfig(const PacerConfig& c) { config_ = c; }
+    const PacerConfig& Config() const { return config_; }
+
+    void Reset() {
+        pendingMid_ = pendingReal_ = false;
+        arrival_ = 0; interval_ = 1000.0 / 30.0; delay_ = 0; midDue_ = realDue_ = 0;
+        lastPresent_ = -1e9;
+        samples_ = 0; next_ = 0;
+    }
+
+    struct Arrival {
+        bool presentRealNow = false; // show the previous real frame now, before anything else
+        bool midDropped = false;     // the previous midpoint was never shown
+    };
+
+    // A new picture arrived. intervalMs: time between pictures.
+    Arrival OnPicture(double arrivalMs, double intervalMs) {
+        Arrival a;
+        if (pendingMid_) { a.midDropped = true; a.presentRealNow = true; ++droppedMid_; }
+        if (pendingReal_) a.presentRealNow = true;
+        pendingMid_ = pendingReal_ = false;
+        arrival_ = arrivalMs;
+        if (std::isfinite(intervalMs) && intervalMs > 1.0) interval_ = intervalMs;
+        return a;
+    }
+
+    // Inference for the current picture finished at readyMs. Returns when
+    // the midpoint should be shown, or a negative value when it is too late
+    // to be useful: then the caller shows the real frame instead.
+    double PlanMidpoint(double readyMs) {
+        const double took = readyMs - arrival_;
+        const double budget = Half() * config_.maxInferenceShare;
+        AddSample(took);
+        if (took > budget) { ++late_; return -1.0; }
+        delay_ = config_.mode == PacingMode::Smooth ? std::clamp(Percentile90() + config_.smoothMarginMs, 0.0, budget)
+                                                    : 0.0;
+        midDue_ = std::max({readyMs, arrival_ + delay_, lastPresent_ + config_.minGapMs});
+        pendingMid_ = true;
+        return midDue_;
+    }
+
+    // The midpoint went out at presentedMs. Returns when the real frame is due.
+    double MidPresented(double presentedMs) {
+        pendingMid_ = false;
+        lastPresent_ = presentedMs;
+        realDue_ = std::max(presentedMs + config_.minGapMs, arrival_ + delay_ + Half());
+        pendingReal_ = true;
+        return realDue_;
+    }
+
+    // The pending real frame went out.
+    void RealPresented(double presentedMs) { pendingReal_ = false; lastPresent_ = presentedMs; }
+    // Something else was shown (a pass-through frame); keeps the minimum gap honest.
+    void OtherPresented(double presentedMs) { lastPresent_ = presentedMs; }
+    // Abandon whatever is pending (stage reset or failure).
+    void CancelPending() { pendingMid_ = pendingReal_ = false; }
+
+    enum class Due { None, Mid, Real };
+    // What should be presented at nowMs (events due within slackMs count).
+    Due DueAt(double nowMs, double slackMs = 0.3) const {
+        if (pendingMid_ && midDue_ <= nowMs + slackMs) return Due::Mid;
+        if (pendingReal_ && realDue_ <= nowMs + slackMs) return Due::Real;
+        return Due::None;
+    }
+    // Earliest pending event, or a negative value when nothing is pending.
+    double NextDueMs() const { return pendingMid_ ? midDue_ : pendingReal_ ? realDue_ : -1.0; }
+    bool PendingMid() const { return pendingMid_; }
+    bool PendingReal() const { return pendingReal_; }
+
+    double IntervalMs() const { return interval_; }
+    // Smooth: how long after arrival the midpoint is shown (0 in low latency).
+    double MidpointDelayMs() const { return delay_; }
+    // How long real frames wait after they arrive, in the current mode.
+    double RealDelayMs() const {
+        return (config_.mode == PacingMode::Smooth ? std::clamp(Percentile90() + config_.smoothMarginMs, 0.0,
+                                                                Half() * config_.maxInferenceShare)
+                                                   : 0.0) + Half();
+    }
+    std::uint64_t LateMidpoints() const { return late_; }
+    std::uint64_t DroppedMidpoints() const { return droppedMid_; }
+
 private:
-    double values_[kCapacity]{};
-    int next_ = 0, count_ = 0;
+    static constexpr int kSamples = 32;
+    double Half() const { return interval_ * 0.5; }
+    void AddSample(double ms) {
+        sample_[next_] = ms;
+        next_ = (next_ + 1) % kSamples;
+        if (samples_ < kSamples) ++samples_;
+    }
+    double Percentile90() const {
+        if (!samples_) return 0.0;
+        double sorted[kSamples];
+        std::copy(sample_, sample_ + samples_, sorted);
+        std::sort(sorted, sorted + samples_);
+        return sorted[std::min(samples_ - 1, static_cast<int>(0.9 * samples_))];
+    }
+
+    PacerConfig config_;
+    bool pendingMid_ = false, pendingReal_ = false;
+    double arrival_ = 0, interval_ = 1000.0 / 30.0, delay_ = 0, midDue_ = 0, realDue_ = 0, lastPresent_ = -1e9;
+    double sample_[kSamples]{};
+    int samples_ = 0, next_ = 0;
+    std::uint64_t late_ = 0, droppedMid_ = 0;
 };
 
 } // namespace rife

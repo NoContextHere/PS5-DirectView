@@ -186,10 +186,10 @@ Settings LoadSettings() {
     s.nire.Clamp();
     s.rife.enginePath = ReadRegString(L"RifeEngine");
     s.rife.backend = static_cast<int>(LoadDword(L"RifeBackend", 0));
-    s.rife.precision = static_cast<int>(LoadDword(L"RifePrecision", 0));
     s.rife.multiplier = static_cast<int>(LoadDword(L"RifeMultiplier", 2));
-    s.rife.flowScale = static_cast<float>(LoadDword(L"RifeFlowScalePct", 100)) / 100.0f;
+    s.rife.pacing = static_cast<int>(LoadDword(L"RifePacing", 0));
     s.rife.sceneChangeFallback = LoadDword(L"RifeSceneFallback", 1) != 0;
+    s.rife.protectStatic = LoadDword(L"RifeProtectStatic", 1) != 0;
     s.rife.showTimings = LoadDword(L"RifeShowTimings", 1) != 0;
     s.rife.Clamp();
     return s;
@@ -224,10 +224,10 @@ void SaveSettings(const Settings& s) {
     SaveDword(L"NireShowTimings", s.nire.showTimings);
     WriteRegString(L"RifeEngine", s.rife.enginePath);
     SaveDword(L"RifeBackend", s.rife.backend);
-    SaveDword(L"RifePrecision", s.rife.precision);
     SaveDword(L"RifeMultiplier", s.rife.multiplier);
-    SaveDword(L"RifeFlowScalePct", static_cast<DWORD>(std::lround(s.rife.flowScale * 100.0f)));
+    SaveDword(L"RifePacing", s.rife.pacing);
     SaveDword(L"RifeSceneFallback", s.rife.sceneChangeFallback);
+    SaveDword(L"RifeProtectStatic", s.rife.protectStatic);
     SaveDword(L"RifeShowTimings", s.rife.showTimings);
 }
 
@@ -484,12 +484,12 @@ private:
         settings_.nire.Clamp();
         settings_.rife.Clamp();
         LOG_INFO("exp", "Experimental settings: NIRE %s (engine \"%s\", precision %d, tiles mode %d size %d overlap %d, "
-                 "temporal %d) | RIFE %s (engine \"%s\", backend %d, precision %d, x%d, flow scale %.2f, scene fallback %d)",
+                 "temporal %d) | RIFE %s (model \"%s\", backend %d, x%d, pacing %d, scene fallback %d, protect still %d)",
                  settings_.nire.enabled ? "ON" : "off", dvlog::Utf8(settings_.nire.enginePath).c_str(),
                  settings_.nire.precision, settings_.nire.tileMode, settings_.nire.tileSize, settings_.nire.tileOverlap,
                  settings_.nire.temporal ? 1 : 0, settings_.rife.enabled ? "ON" : "off",
-                 dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.precision,
-                 settings_.rife.multiplier, settings_.rife.flowScale, settings_.rife.sceneChangeFallback ? 1 : 0);
+                 dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.multiplier,
+                 settings_.rife.pacing, settings_.rife.sceneChangeFallback ? 1 : 0, settings_.rife.protectStatic ? 1 : 0);
         SyncStage("nire", settings_.nire, nireStage_, nireError_,
                   [this](const NireSettings& s, std::wstring& error) {
                       return CreateNireStage(renderer_.Device(), s, error);
