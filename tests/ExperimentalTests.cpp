@@ -24,9 +24,10 @@ int main() {
     Check(timer.Count() == 256 && median == 5 && p99 == 5, "rolling window forgets old samples");
 
     NireSettings n;
-    n.precision = 9; n.tileMode = -3; n.tileSize = 1000; n.tileOverlap = 999;
+    n.outputSize = 9; n.tileMode = -3; n.tileSize = 1000; n.tileOverlap = 999;
     n.Clamp();
-    Check(n.precision == 2 && n.tileMode == 0, "NIRE enums clamp");
+    Check(n.outputSize == 1 && n.tileMode == 0, "NIRE enums clamp");
+    Check(NireSettings{}.outputSize == 1, "NIRE fits 4K by default");
     Check(n.tileSize == 1024 && n.tileSize % 64 == 0, "NIRE tile size snaps to 64");
     Check(n.tileOverlap == 128, "NIRE overlap clamps");
     Check(!NireSettings{}.enabled, "NIRE starts off");

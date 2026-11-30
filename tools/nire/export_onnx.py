@@ -8,7 +8,13 @@
 TensorRT 11 builds strongly typed networks, so the ONNX precision *is* the
 engine precision: --precision fp16 (default) gives an FP16 engine.
 I/O tensors are named "input" (1x3xHxW, RGB in [0,1]) and "output".
+Models trained with re-parameterised blocks (rep: true) are folded into plain
+3x3 convs first, so the exported graph is the plain, fast network.
 The export is checked against PyTorch with ONNX Runtime when it is installed.
+
+Next to the .onnx it writes "<name>.nire.json" (schema 2, see docs/NIRE.md),
+which DirectView reads to know the model's scale, input multiple, receptive
+radius and conventions.
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nire.checkpoint import load_checkpoint  # noqa: E402
+from nire.model import deploy_model  # noqa: E402
 
 
 def parse_size(s: str) -> tuple[int, int]:
@@ -32,7 +39,7 @@ def parse_size(s: str) -> tuple[int, int]:
 
 def export(model, cfg, output: Path, precision: str, size: tuple[int, int] | None, opset: int) -> None:
     dtype = torch.float16 if precision == "fp16" else torch.float32
-    model = model.to(dtype)
+    model = deploy_model(model).eval().to(dtype)
     w, h = size or (256, 144)
     cfg.output_size(w, h)  # validates divisibility
     x = torch.rand(1, 3, h, w, dtype=dtype)
@@ -88,6 +95,7 @@ def main() -> int:
     ap.add_argument("--input-size", type=parse_size, default=None, help="WxH for a fixed-shape model")
     ap.add_argument("--opset", type=int, default=18)
     ap.add_argument("--allow-untrained", action="store_true", help="export an untrained (bilinear) checkpoint")
+    ap.add_argument("--name", default=None, help="display name in DirectView (default: from the training config)")
     args = ap.parse_args()
 
     model, cfg, ck = load_checkpoint(args.checkpoint, allow_untrained=args.allow_untrained)
@@ -95,10 +103,15 @@ def main() -> int:
     export(model, cfg, out, args.precision, args.input_size, args.opset)
     model, cfg, ck = load_checkpoint(args.checkpoint, allow_untrained=args.allow_untrained)  # fresh FP32 copy
     check = verify(model, cfg, out, args.precision, args.input_size)
-    meta = {"model_config": cfg.to_dict(), "scale": cfg.scale, "precision": args.precision,
+    game = ((ck.get("config") or {}).get("data") or {}).get("game")
+    name = args.name or f"NIRE {game or out.stem} x{cfg.scale:g}"
+    meta = {"schema": 2, "kind": "upscaler", "name": name, "arch": cfg.arch,
+            "model_config": cfg.to_dict(), "scale": cfg.scale, "precision": args.precision,
             "input_size": list(args.input_size) if args.input_size else None, "input_multiple": cfg.lr_multiple(),
-            "receptive_radius": cfg.receptive_radius(), "trained": bool(ck.get("trained", False)),
-            "step": ck.get("step"), "val_metrics": ck.get("metrics", {}), "onnx_check": check}
+            "receptive_radius": cfg.receptive_radius(), "color_order": "rgb",
+            "input_range": [0, 1], "output_range": [0, 1], "trained": bool(ck.get("trained", False)),
+            "ema": bool(ck.get("ema", False)), "step": ck.get("step"), "val_metrics": ck.get("metrics", {}),
+            "onnx_check": check}
     out.with_suffix(".nire.json").write_text(json.dumps(meta, indent=2))
     print(f"wrote {out} and {out.with_suffix('.nire.json')}")
     return 0

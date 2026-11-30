@@ -2,6 +2,7 @@
 model:
   preset: small
   scale: "1.5"
+  rep: true             # train-time 3x3+1x1+identity blocks, folded into plain 3x3 convs on export
 data:
   root: dataset
   game: gta6            # one model per game

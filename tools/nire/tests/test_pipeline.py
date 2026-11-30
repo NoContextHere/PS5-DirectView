@@ -40,6 +40,12 @@ train: {{batch_frames: 2, accumulate: 2, steps: 20, warmup_steps: 2, val_every: 
         assert "[ok" in stdout
         meta = json.loads(onnx.with_suffix(".nire.json").read_text())
         assert meta["trained"] and meta["precision"] == prec
+        # Schema 2: what DirectView's sidecar reader needs (src/experimental/nire/NireModelInfo.h).
+        assert meta["schema"] == 2 and meta["kind"] == "upscaler" and meta["name"] == "NIRE testgame x1.5"
+        assert meta["color_order"] == "rgb" and meta["input_range"] == [0, 1] and meta["output_range"] == [0, 1]
+        assert meta["input_multiple"] == 2 and meta["receptive_radius"] > 0
+        # Default config trains re-parameterised blocks with weight averaging; the export is the plain net.
+        assert meta["model_config"]["rep"] is True and meta["ema"] is True
 
 
 def test_export_refuses_untrained(tmp_path):

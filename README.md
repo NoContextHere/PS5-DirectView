@@ -42,13 +42,17 @@ bottom). Bug reports about the experimental features belong here, not upstream.
 
 NIRE takes the captured frame (for example 1440p or 1080p) and reconstructs a 4K image with a tiny
 game-specific network running in TensorRT on an NVIDIA GPU. It stays on the GPU the whole way: no CPU
-copies, no frame queue. When it's too slow for a frame, that frame is dropped and counted, never queued.
+copies, no frame queue. When it's too slow for a frame, the last output is shown again and the frame is
+counted as dropped, never queued.
 
 What you need to know:
 
-- **No trained weights ship with it.** You train a model per game on your own captures, using the tools in
-  `tools/nire/`. That means you need **4K captures for training** (a capture device that records 4K, or
+- **No trained weights ship with it yet.** You train a model per game on your own captures, using the tools
+  in `tools/nire/`. That means you need **4K captures for training** (a capture device that records 4K, or
   the PS5's own 4K screenshots with HDR off).
+- Or bring an existing ONNX upscaler (x1.5, x2 or x4): `tools/nire/import_model.py` measures it, converts it
+  to FP16 if you like, and writes the small `.nire.json` that tells DirectView how to feed it. x2/x4 output
+  bigger than 4K is resampled to fit.
 - Only small models can run in real time on mid-range cards. On an RTX 2070 Super the "tiny" and "small"
   presets have a realistic chance; "base" probably doesn't. Those are estimates, not measurements.
 - It's for 4K displays. On a 1440p or 1080p monitor the 4K output is just scaled back down.

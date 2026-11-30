@@ -2,6 +2,7 @@
 model:
   preset: small
   scale: "2"
+  rep: true
 data:
   root: dataset
   game: gta6
