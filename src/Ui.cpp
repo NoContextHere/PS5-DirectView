@@ -1340,16 +1340,18 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
     y = StageCard(y, L"NIRE-SR1", info.nire);
     y = ToggleRow(y, L"Neural upscaling", L"Rebuilds detail from the captured image on the GPU",
                   n.enabled, changed);
-    y = FileRow(y, L"Engine or model", n.enginePath, 0);
-    y = Segmented(y, L"Precision", {L"FP16", L"FP32", L"INT8"}, n.precision, changed);
-    y = Segmented(y, L"Tiled inference", {L"Off", L"Auto", L"On"}, n.tileMode, changed);
-    if (n.tileMode == 2) {
-        y = SliderRow(y, L"Tile size", n.tileSize, 128, 1024, L" px", changed);
-        y = SliderRow(y, L"Tile overlap", n.tileOverlap, 0, 128, L" px", changed);
+    if (info.nire.available) {
+        y = FileRow(y, L"Engine or model", n.enginePath, 0);
+        y = Segmented(y, L"Precision", {L"FP16", L"FP32", L"INT8"}, n.precision, changed);
+        y = Segmented(y, L"Tiled inference", {L"Off", L"Auto", L"On"}, n.tileMode, changed);
+        if (n.tileMode == 2) {
+            y = SliderRow(y, L"Tile size", n.tileSize, 128, 1024, L" px", changed);
+            y = SliderRow(y, L"Tile overlap", n.tileOverlap, 0, 128, L" px", changed);
     }
     y = ToggleRow(y, L"Temporal reconstruction (NIRE-T1)",
                   L"Uses one previous frame; needs a T1 model", n.temporal, changed);
     y = ToggleRow(y, L"Show NIRE timings in overlay", L"", n.showTimings, changed);
+    }
 
     // ------------------------------------------------ frame generation
     RifeSettings& r = s.rife;
@@ -1364,6 +1366,10 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
                       events_.push_back({UiCommand::PictureChanged});
                       events_.push_back({UiCommand::ExperimentalChanged});
                   });
+    if (s.frameGeneration && info.nire.state != StageState::Unavailable &&
+        info.nire.state != StageState::Off && info.nire.state != StageState::Error)
+        y = Paragraph(y, L"Paused while NIRE is on: the built-in interpolator only works on the "
+                         L"original capture image.", kWarn, 18);
     y = StageCard(y, L"RIFE 4.26", info.rife);
     y = ToggleRow(y, L"RIFE frame generation", L"AI in-between frames on the GPU",
                   r.enabled, [this, &s] {
@@ -1371,18 +1377,20 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
                       events_.push_back({UiCommand::PictureChanged});
                       events_.push_back({UiCommand::ExperimentalChanged});
                   });
-    y = FileRow(y, L"Engine or model", r.enginePath, 1);
-    y = Segmented(y, L"Backend", {L"TensorRT", L"CUDA (ONNX)"}, r.backend, changed);
-    y = Segmented(y, L"Precision", {L"FP16", L"FP32"}, r.precision, changed);
-    flowChoice_ = r.flowScale < 0.75f ? 1 : 0;
-    y = Segmented(y, L"Flow scale", {L"1.0  Quality", L"0.5  Speed"}, flowChoice_,
-                  [this, &s] {
-                      s.rife.flowScale = flowChoice_ == 1 ? 0.5f : 1.0f;
-                      events_.push_back({UiCommand::ExperimentalChanged});
-                  });
-    y = ToggleRow(y, L"Scene-change fallback", L"Show the real frame on cuts instead of morphing",
-                  r.sceneChangeFallback, changed);
-    y = ToggleRow(y, L"Show RIFE timings in overlay", L"", r.showTimings, changed);
+    if (info.rife.available) {
+        y = FileRow(y, L"Engine or model", r.enginePath, 1);
+        y = Segmented(y, L"Backend", {L"TensorRT", L"CUDA (ONNX)"}, r.backend, changed);
+        y = Segmented(y, L"Precision", {L"FP16", L"FP32"}, r.precision, changed);
+        flowChoice_ = r.flowScale < 0.75f ? 1 : 0;
+        y = Segmented(y, L"Flow scale", {L"1.0  Quality", L"0.5  Speed"}, flowChoice_,
+                      [this, &s] {
+                          s.rife.flowScale = flowChoice_ == 1 ? 0.5f : 1.0f;
+                          events_.push_back({UiCommand::ExperimentalChanged});
+                      });
+        y = ToggleRow(y, L"Scene-change fallback", L"Show the real frame on cuts instead of morphing",
+                      r.sceneChangeFallback, changed);
+        y = ToggleRow(y, L"Show RIFE timings in overlay", L"", r.showTimings, changed);
+    }
     return y + 16;
 }
 
