@@ -66,7 +66,7 @@ public:
         std::sort(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(count_));
         auto at = [&](double q) {
             const auto i = static_cast<std::size_t>(q * static_cast<double>(count_ - 1) + 0.5);
-            return sorted[std::min(i, count_ - 1)];
+            return sorted[(std::min)(i, count_ - 1)]; // parenthesised: windows.h may define min
         };
         median = at(0.50);
         p95 = at(0.95);

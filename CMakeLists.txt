@@ -216,6 +216,11 @@ endif()
 add_executable(ExperimentalTests EXCLUDE_FROM_ALL tests/ExperimentalTests.cpp)
 target_include_directories(ExperimentalTests PRIVATE src)
 target_compile_features(ExperimentalTests PRIVATE cxx_std_20)
+if(PS5DV_WIN)
+  target_compile_definitions(ExperimentalTests PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+  target_compile_options(ExperimentalTests PRIVATE /EHsc /utf-8)
+endif()
 
 # RIFE scheduling and model-sidecar checks (portable, no GPU or SDKs needed).
 add_executable(RifePacingTests EXCLUDE_FROM_ALL tests/RifePacingTests.cpp)
