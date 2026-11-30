@@ -10,6 +10,50 @@
       "author": "DirectView project",
       "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_small_x2.yaml",
       "training": "tools/models/configs/default_small_x2.yaml on tools/models/make_trainset.py output"
+    },
+    {
+      "id": "2x-NomosUni-compact-multijpg",
+      "source": "openmodeldb",
+      "checkpoint": "2x-NomosUni-compact-multijpg",
+      "extra": true,
+      "name": "NomosUni Compact x2 multijpg",
+      "license": "CC-BY-4.0",
+      "author": "Helaman",
+      "source_url": "https://openmodeldb.info/models/2x-NomosUni-compact-multijpg",
+      "note": "Extra. Best ready-made model on capture-card damage (JPEG, 4:2:0). About 2,480 GFLOP per 1080p frame."
+    },
+    {
+      "id": "2x-Compact-Pretrain",
+      "source": "openmodeldb",
+      "checkpoint": "2x-Compact-Pretrain",
+      "extra": true,
+      "name": "Compact x2 pretrain",
+      "license": "WTFPL",
+      "author": "zarxrax",
+      "source_url": "https://openmodeldb.info/models/2x-Compact-Pretrain",
+      "note": "Extra. General-purpose. About 2,480 GFLOP per 1080p frame."
+    },
+    {
+      "id": "2x-UltraCompact-Pretrain",
+      "source": "openmodeldb",
+      "checkpoint": "2x-UltraCompact-Pretrain",
+      "extra": true,
+      "name": "UltraCompact x2 pretrain",
+      "license": "WTFPL",
+      "author": "zarxrax",
+      "source_url": "https://openmodeldb.info/models/2x-UltraCompact-Pretrain",
+      "note": "Extra. Lightest ready-made model that looks better than a Lanczos resize (LPIPS). About 1,260 GFLOP per 1080p frame."
+    },
+    {
+      "id": "2x-HFA2k-compact-multijpg",
+      "source": "openmodeldb",
+      "checkpoint": "2x-HFA2k-compact-multijpg",
+      "extra": true,
+      "name": "HFA2k Compact x2 multijpg (anime)",
+      "license": "CC-BY-4.0",
+      "author": "Helaman",
+      "source_url": "https://openmodeldb.info/models/2x-HFA2k-compact-multijpg",
+      "note": "Extra. Trained on anime: for anime-style and cel-shaded games. About 2,480 GFLOP per 1080p frame."
     }
   ],
   "framegen": [
@@ -45,17 +89,149 @@
       "author": "hzwer (Practical-RIFE)",
       "source_url": "https://github.com/hzwer/Practical-RIFE",
       "gflops_1080p": 293.8
+    },
+    {
+      "id": "rife_v4.15-lite_s1.0_fp16",
+      "version": "4.15-lite",
+      "checkpoint": "flownet_v4.15.lite.pkl",
+      "scale": 1.0,
+      "extra": true,
+      "name": "RIFE 4.15 lite",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 109.7,
+      "note": "Extra. Best average score on the test footage."
+    },
+    {
+      "id": "rife_v4.6_s1.0_fp16",
+      "version": "4.6",
+      "checkpoint": "flownet_v4.6.pkl",
+      "scale": 1.0,
+      "extra": true,
+      "name": "RIFE 4.6",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 175.2,
+      "note": "Extra. Older design without the feature encoder, widely used in other tools."
+    },
+    {
+      "id": "rife_v4.17-lite_s1.0_fp16",
+      "version": "4.17-lite",
+      "checkpoint": "flownet_v4.17.lite.pkl",
+      "scale": 1.0,
+      "extra": true,
+      "name": "RIFE 4.17 lite",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 109.7,
+      "note": "Extra."
+    },
+    {
+      "id": "rife_v4.18_s1.0_fp16",
+      "version": "4.18",
+      "checkpoint": "flownet_v4.18.pkl",
+      "scale": 1.0,
+      "extra": true,
+      "name": "RIFE 4.18",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 231.6,
+      "note": "Extra."
+    },
+    {
+      "id": "rife_v4.22-lite_s1.0_fp16",
+      "version": "4.22-lite",
+      "checkpoint": "flownet_v4.22.lite.pkl",
+      "scale": 1.0,
+      "extra": true,
+      "name": "RIFE 4.22 lite",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 105.9,
+      "note": "Extra."
+    },
+    {
+      "id": "rife_v4.22_s1.0_fp16",
+      "version": "4.22",
+      "checkpoint": "flownet_v4.22.pkl",
+      "scale": 1.0,
+      "extra": true,
+      "name": "RIFE 4.22",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 241.2,
+      "note": "Extra."
+    },
+    {
+      "id": "rife_v4.26_s1.0_fp16",
+      "version": "4.26",
+      "checkpoint": "flownet_v4.26.pkl",
+      "scale": 1.0,
+      "extra": true,
+      "name": "RIFE 4.26",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 92.8,
+      "note": "Extra. Practical-RIFE's general recommendation."
+    },
+    {
+      "id": "rife_v4.26-heavy_s1.0_fp16",
+      "version": "4.26-heavy",
+      "checkpoint": "flownet_v4.26.heavy.pkl",
+      "scale": 1.0,
+      "extra": true,
+      "name": "RIFE 4.26 heavy",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 105.6,
+      "note": "Extra."
     }
   ],
   "rules": {
     "upscaler": [
-      {"match": ["any"], "max_long_side": 2560, "file": "nire/nire_small_x2.onnx"}
+      {
+        "match": [
+          "any"
+        ],
+        "max_long_side": 2560,
+        "file": "nire/nire_small_x2.onnx"
+      }
     ],
     "framegen": [
-      {"match": ["heavy"], "max_long_side": 1920, "file": "rife/rife_v4.25-heavy_s1.0_fp16.onnx"},
-      {"match": ["heavy"], "file": "rife/rife_v4.25_s1.0_fp16.onnx"},
-      {"match": ["medium"], "max_long_side": 2560, "file": "rife/rife_v4.25_s1.0_fp16.onnx"},
-      {"match": ["any"], "file": "rife/rife_v4.25-lite_s1.0_fp16.onnx"}
+      {
+        "match": [
+          "heavy"
+        ],
+        "max_long_side": 1920,
+        "file": "rife/rife_v4.25-heavy_s1.0_fp16.onnx"
+      },
+      {
+        "match": [
+          "heavy"
+        ],
+        "file": "rife/rife_v4.25_s1.0_fp16.onnx"
+      },
+      {
+        "match": [
+          "medium"
+        ],
+        "max_long_side": 2560,
+        "file": "rife/rife_v4.25_s1.0_fp16.onnx"
+      },
+      {
+        "match": [
+          "any"
+        ],
+        "file": "rife/rife_v4.25-lite_s1.0_fp16.onnx"
+      }
     ]
   },
   "license_notes": [
@@ -65,6 +241,16 @@
     "both CC-BY 3.0: Sintel (c) copyright Blender Foundation | durian.blender.org and",
     "Tears of Steel (c) copyright Blender Foundation | mango.blender.org, taken from Xiph.org's",
     "lossless 4K frame archives (media.xiph.org). tools/models/make_trainset.py lists the exact frames.",
+    "",
+    "## Ready-made upscalers from OpenModelDB (extras)",
+    "",
+    "`nire/2x-NomosUni-compact-multijpg.onnx` and `nire/2x-HFA2k-compact-multijpg.onnx` are by Helaman and are licensed",
+    "under the Creative Commons Attribution 4.0 International licence (CC BY 4.0,",
+    "https://creativecommons.org/licenses/by/4.0/). `nire/2x-Compact-Pretrain.onnx` and `nire/2x-UltraCompact-Pretrain.onnx`",
+    "are by zarxrax under the WTFPL (http://www.wtfpl.net/). Source pages are listed above.",
+    "Changes made by DirectView: the original PyTorch weights were converted to ONNX with FP16 weights",
+    "(tools/models/export_sr.py); the network and what it computes are otherwise unchanged. The authors do not endorse",
+    "DirectView. No warranties are given.",
     "",
     "## MIT licence (RIFE weights, Practical-RIFE)",
     "",

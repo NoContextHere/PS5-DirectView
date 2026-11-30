@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "kind": "upscaler",
+  "name": "UltraCompact x2 pretrain",
+  "arch": "compact",
+  "scale": 2,
+  "input_multiple": 1,
+  "receptive_radius": 12,
+  "color_order": "rgb",
+  "input_range": [
+    0,
+    1
+  ],
+  "output_range": [
+    0,
+    1
+  ],
+  "precision": "fp16",
+  "trained": true,
+  "license": "WTFPL",
+  "source_url": "https://openmodeldb.info/models/2x-UltraCompact-Pretrain",
+  "author": "zarxrax",
+  "params": 304716,
+  "gflops_1080p_to_4k": 1258.9,
+  "source_checkpoint": "2x-UltraCompact-Pretrain.pth",
+  "source_sha256": "9df7476a0350b3990b3d812d40bdb70ab770b15ad0a9b85d4bc7cbb90ae5697e",
+  "onnx_sha256": "fa01288ff0240c407e55891a1fda2a6c0c6fa0c69d99491f6014a9b602c78660",
+  "onnx_check": {
+    "max_abs": 0.001534104347229004,
+    "psnr_db": 73.5
+  }
+}

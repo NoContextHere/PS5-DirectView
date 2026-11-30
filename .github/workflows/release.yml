@@ -1,146 +1,201 @@
 name: Release
 
-# Push a tag like v1.1.0 and this builds Windows + macOS artifacts and publishes them.
+# Builds the two Windows packages and attaches them to a DRAFT GitHub release.
+# Nothing is published here: check the draft, then publish it by hand (GitHub
+# > Releases > Edit > Publish, or gh api -X PATCH .../releases/<id> -F draft=false).
+#
+#   PS5DirectView-<tag>-windows-x64-nvidia.zip
+#       NIRE + RIFE compiled in (CUDA 13 + TensorRT 11), the TensorRT runtime and
+#       builder DLLs for GTX 16 / RTX 20, RTX 30, RTX 40 and RTX 50 cards, and the
+#       models\ folder (default model per GPU class + extra models, docs/MODELS.md).
+#   PS5DirectView-<tag>-windows-x64.zip
+#       the standard build without NIRE/RIFE (no CUDA or TensorRT needed).
+#
+# The runners have no GPU: the GPU code is compiled and the CPU-side tests run
+# here, but NIRE and RIFE only ever run on your own PC.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build and attach binaries to
+        description: Release tag to create or update, e.g. v1.4.0 (test builds e.g. v1.4.0-test.2)
         required: true
         type: string
+      prerelease:
+        description: Mark it as a pre-release (test build)
+        type: boolean
+        default: false
 
 env:
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_TAG: ${{ inputs.tag }}
+  TRT_VERSION: '11.5.0.63'
 
 permissions:
   contents: write
 
 jobs:
-  windows:
+  nvidia:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          python-version: '3.12'
 
-      - name: Configure
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Install CUDA 13 + TensorRT 11
+        shell: pwsh
+        run: .github\scripts\install-gpu-sdks.ps1 -TrtVersion $env:TRT_VERSION
 
-      - name: Build
-        run: cmake --build build --config Release --parallel --target PS5DirectView InputTests CryptoTests FrameGenerationTests
+      - name: Install Ninja
+        run: python -m pip install ninja
 
-      - name: Test
+      - name: Configure (NIRE + RIFE on)
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DDIRECTVIEW_ENABLE_NIRE=ON -DDIRECTVIEW_ENABLE_RIFE=ON ^
+            "-DCMAKE_CUDA_ARCHITECTURES=75-real;86-real;89-real;120" ^
+            "-DCUDAToolkit_ROOT=%CUDA_PATH%" "-DCMAKE_CUDA_COMPILER=%CUDA_PATH%\bin\nvcc.exe" ^
+            "-DTENSORRT_ROOT=%TENSORRT_ROOT%"
+
+      - name: Build app + tests
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake --build build --parallel -- -k 0 PS5DirectView InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests
+
+      - name: Tests (CPU-side; no GPU on the runner)
         shell: pwsh
         run: |
-          build\Release\InputTests.exe
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          build\Release\CryptoTests.exe
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          build\Release\FrameGenerationTests.exe
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','NireTests','RifePacingTests','FrameGenerationTests','ModelCatalogTests') {
+            Write-Host "== $t"; & "build\$t.exe"; if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
+      - name: Check the exe really has NIRE + RIFE
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object FullName -like '*Hostx64\x64*' | Select-Object -First 1
+          $deps = & $dumpbin.FullName /nologo /dependents build\PS5DirectView.exe
+          $deps
+          if (-not ($deps -match 'nvinfer_11\.dll')) { throw 'exe does not link TensorRT: NIRE/RIFE are not in this build' }
 
       - name: Package
         shell: pwsh
         run: |
-          $name = "PS5DirectView-${{ env.RELEASE_TAG }}-windows-x64"
-          New-Item -ItemType Directory $name | Out-Null
+          $name = "PS5DirectView-$env:RELEASE_TAG-windows-x64-nvidia"
+          New-Item -ItemType Directory $name, "$name\docs" | Out-Null
+          Copy-Item build\PS5DirectView.exe, build\PS5DirectView.pdb, README.md, LICENSE, FRAME-GENERATION.md $name
+          Copy-Item docs\*.md "$name\docs"
+          Copy-Item third_party\README.md "$name\THIRD_PARTY.md"
+          Copy-Item third_party\rife\LICENSE "$name\docs\RIFE-LICENSE.txt"
+          Copy-Item test-1080p60.mp4 $name
+          Copy-Item tools -Destination "$name\tools" -Recurse
+          # Default NIRE/RIFE models per GPU class + extra models (docs/MODELS.md). The app reads models\manifest.json.
+          Copy-Item models -Destination "$name\models" -Recurse
+          foreach ($f in 'manifest.json', 'LICENSES.md') {
+            if (-not (Test-Path "$name\models\$f")) { throw "models\$f was not packaged" }
+          }
+          $onnx = @(Get-ChildItem "$name\models" -Recurse -Filter '*.onnx')
+          Write-Host "Models: $($onnx.Count) ONNX files, $([math]::Round(($onnx | Measure-Object Length -Sum).Sum/1MB)) MB"
+          # TensorRT runtime + builder DLLs (redistributable under NVIDIA's TensorRT licence, included below).
+          # Builder resources for the GeForce generations TensorRT 11 supports: sm75 (GTX 16 / RTX 20),
+          # sm86 (RTX 30), sm89 (RTX 40), sm120 (RTX 50), plus the PTX fallback for newer chips.
+          # The data-centre ones (sm80, sm90, sm100) are left out to stay under the 2 GB asset limit.
+          $want = 'nvinfer_11','nvonnxparser_11','nvinfer_builder_resource_ptx_11',
+                  'nvinfer_builder_resource_sm75_11','nvinfer_builder_resource_sm86_11',
+                  'nvinfer_builder_resource_sm89_11','nvinfer_builder_resource_sm120_11'
+          foreach ($dll in $want) {
+            $src = Join-Path $env:TENSORRT_BIN "$dll.dll"
+            if (-not (Test-Path $src)) { throw "$dll.dll is missing from the TensorRT package" }
+            Write-Host "  + $dll.dll $([math]::Round((Get-Item $src).Length/1MB)) MB"
+            Copy-Item $src $name
+          }
+          # NVIDIA's licence text for the TensorRT files, when the package has one, plus a notice either way.
+          $lic = @(Get-ChildItem $env:TENSORRT_ROOT -Recurse -Include 'LICENSE*', 'NOTICE*', '*license*.txt' -File -ErrorAction SilentlyContinue)
+          foreach ($l in $lic) { Copy-Item $l.FullName "$name\TensorRT-$($l.Name)"; Write-Host "  + licence $($l.Name)" }
+          @(
+            "The nvinfer_11, nvonnxparser_11 and nvinfer_builder_resource_* DLLs in this folder are NVIDIA TensorRT $env:TRT_VERSION,"
+            'redistributed unmodified under the NVIDIA TensorRT Software License Agreement:'
+            'https://docs.nvidia.com/deeplearning/tensorrt/latest/reference/sla.html'
+            'They are not covered by DirectView''s AGPL-3.0 licence. Copyright (c) NVIDIA Corporation.'
+          ) | Set-Content -Encoding utf8 "$name\TensorRT-NOTICE.txt"
+          Compress-Archive -Path $name -DestinationPath "$name.zip" -CompressionLevel Optimal
+          $size = (Get-Item "$name.zip").Length
+          Write-Host "$name.zip: $([math]::Round($size/1MB)) MB"
+          if ($size -ge 2GB) { throw "$name.zip is over GitHub's 2 GB release asset limit" }
+          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+          "CUDA $env:CUDA_REDIST_VERSION, TensorRT $env:TRT_VERSION" | Out-File -Encoding ascii sdk-versions.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nvidia
+          path: |
+            PS5DirectView-*-nvidia.zip
+            PS5DirectView-*-nvidia.zip.sha256
+            sdk-versions.txt
+          if-no-files-found: error
+
+  standard:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel --target PS5DirectView InputTests CryptoTests ExperimentalTests FrameGenerationTests ModelCatalogTests
+      - name: Tests
+        shell: pwsh
+        run: |
+          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','FrameGenerationTests','ModelCatalogTests') {
+            Write-Host "== $t"; & "build\Release\$t.exe"; if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "PS5DirectView-$env:RELEASE_TAG-windows-x64"
+          New-Item -ItemType Directory $name, "$name\docs" | Out-Null
           Copy-Item build\Release\PS5DirectView.exe, build\Release\PS5DirectView.pdb, README.md, LICENSE, FRAME-GENERATION.md $name
+          Copy-Item docs\DIAGNOSTICS.md, docs\ARCHITECTURE.md "$name\docs"
           Copy-Item third_party\README.md "$name\THIRD_PARTY.md"
           Copy-Item test-1080p60.mp4 $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
-          name: windows-release
+          name: standard
           path: |
-            PS5DirectView-${{ env.RELEASE_TAG }}-windows-x64.zip
-            PS5DirectView-${{ env.RELEASE_TAG }}-windows-x64.zip.sha256
+            PS5DirectView-*-windows-x64.zip
+            PS5DirectView-*-windows-x64.zip.sha256
           if-no-files-found: error
 
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-
-      - name: Install Ninja
-        run: brew install ninja
-
-      - name: Configure (universal arm64 + x86_64)
-        run: >
-          cmake -S . -B build
-          -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
-          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-
-      - name: Build app
-        run: cmake --build build --parallel
-
-      - name: Build tests
-        run: cmake --build build --target InputTests CryptoTests FrameGenerationTests --parallel
-
-      - name: Input tests
-        run: ./build/InputTests
-
-      - name: Crypto tests
-        run: ./build/CryptoTests
-
-      - name: Frame generation cadence tests
-        run: ./build/FrameGenerationTests
-
-      - name: Package
-        run: |
-          name="PS5DirectView-${{ env.RELEASE_TAG }}-macos-universal"
-          mkdir -p "$name"
-          /usr/bin/ditto "build/PS5DirectView.app" "$name/PS5DirectView.app"
-          cp README.md LICENSE FRAME-GENERATION.md "$name/"
-          cp third_party/README.md "$name/THIRD_PARTY.md"
-          cp test-1080p60.mp4 "$name/"
-          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$name" "$name.zip"
-          shasum -a 256 "$name.zip" | awk '{print $1"  "$2}' > "$name.zip.sha256"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-release
-          path: |
-            PS5DirectView-${{ env.RELEASE_TAG }}-macos-universal.zip
-            PS5DirectView-${{ env.RELEASE_TAG }}-macos-universal.zip.sha256
-          if-no-files-found: error
-
-  publish:
-    needs: [windows, macos]
+  draft:
+    needs: [nvidia, standard]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
         with:
-          ref: ${{ inputs.tag || github.ref }}
-
-      - name: Download Windows artifact
-        uses: actions/download-artifact@v5
-        with:
-          name: windows-release
           path: dist
-
-      - name: Download macOS artifact
-        uses: actions/download-artifact@v5
-        with:
-          name: macos-release
-          path: dist
-
-      - name: Publish release
+          merge-multiple: true
+      - name: Attach to a draft release (not published)
         env:
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
+          versions="$(tr -d '\r' < dist/sdk-versions.txt)"
+          rm dist/sdk-versions.txt
+          notes_file="RELEASE-NOTES-${RELEASE_TAG}.md"
+          if [ -f "$notes_file" ]; then cp "$notes_file" notes.md; else echo "Test build of PS5 DirectView." > notes.md; fi
+          printf '\n\n---\nBuilt from commit %s by GitHub Actions (%s).\n' "${GITHUB_SHA::7}" "$versions" >> notes.md
+          flags=(--draft)
+          [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release edit "$RELEASE_TAG" --notes-file notes.md
           else
-            gh release create "$RELEASE_TAG" dist/* \
-              --title "$RELEASE_TAG" --notes-file RELEASE-NOTES-v1.3.0.md
+            gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" "${flags[@]}" \
+              --title "PS5 DirectView $RELEASE_TAG" --notes-file notes.md
           fi
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,assets --jq '{isDraft, isPrerelease, assets: [.assets[] | {name, size}]}'

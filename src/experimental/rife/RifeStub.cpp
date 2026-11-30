@@ -2,6 +2,7 @@
 #include "RifeStage.h"
 
 bool RifeBackendAvailable() { return false; }
+bool RifeOrtBackendAvailable() { return false; }
 
 std::unique_ptr<IRifeStage> CreateRifeStage(ID3D11Device*, const RifeSettings&,
                                             std::wstring& error) {

@@ -1,7 +1,6 @@
 #include "Diagnostics.h"
 #include "Log.h"
 
-#ifdef _WIN32
 
 #include <psapi.h>
 
@@ -305,4 +304,3 @@ double ProcessWorkingSetMB() {
 
 } // namespace dvdiag
 
-#endif

@@ -10,8 +10,6 @@
 #include "experimental/nire/NireStage.h"
 #include "experimental/rife/RifeStage.h"
 
-#ifdef _WIN32
-
 #include <windows.h>
 #include <windowsx.h>
 #include <commdlg.h>
@@ -182,11 +180,11 @@ Settings LoadSettings() {
     s.nire.tileMode = static_cast<int>(LoadDword(L"NireTileMode", 0));
     s.nire.tileSize = static_cast<int>(LoadDword(L"NireTileSize", 512));
     s.nire.tileOverlap = static_cast<int>(LoadDword(L"NireTileOverlap", 32));
-    s.nire.temporal = LoadDword(L"NireTemporal", 0) != 0;
+    s.nire.temporal = false; // NIRE-T1 isn't built yet; the switch is hidden (old saved values are ignored)
     s.nire.showTimings = LoadDword(L"NireShowTimings", 1) != 0;
     s.nire.Clamp();
     s.rife.enginePath = ReadRegString(L"RifeEngine");
-    s.rife.backend = static_cast<int>(LoadDword(L"RifeBackend", 0));
+    s.rife.backend = RifeOrtBackendAvailable() ? static_cast<int>(LoadDword(L"RifeBackend", 0)) : 0;
     s.rife.multiplier = static_cast<int>(LoadDword(L"RifeMultiplier", 2));
     s.rife.pacing = static_cast<int>(LoadDword(L"RifePacing", 0));
     s.rife.sceneChangeFallback = LoadDword(L"RifeSceneFallback", 1) != 0;
@@ -246,7 +244,7 @@ void BoostProcess() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 }
 
-std::wstring PickFile(HWND owner, const wchar_t* filter) {
+std::wstring PickFile(HWND owner, const wchar_t* filter, const std::wstring& initialDir = {}) {
     wchar_t path[MAX_PATH]{};
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
@@ -254,8 +252,21 @@ std::wstring PickFile(HWND owner, const wchar_t* filter) {
     dialog.lpstrFilter = filter;
     dialog.lpstrFile = path;
     dialog.nMaxFile = MAX_PATH;
+    if (!initialDir.empty()) dialog.lpstrInitialDir = initialDir.c_str();
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     return GetOpenFileNameW(&dialog) ? std::wstring(path) : std::wstring();
+}
+
+// The folder of shipped models next to the exe ("models\\nire" or "models\\rife"),
+// where the model picker starts. Empty when this build ships none.
+std::wstring ShippedModelFolder(const wchar_t* kind) {
+    wchar_t exe[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return {};
+    std::wstring dir(exe, n);
+    dir = dir.substr(0, dir.find_last_of(L"\\/") + 1) + L"models\\" + kind;
+    const DWORD attributes = GetFileAttributesW(dir.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) ? dir : std::wstring();
 }
 
 class App {
@@ -511,7 +522,7 @@ private:
         st.state = !available ? StageState::Unavailable :
                    error.empty() ? StageState::Off : StageState::Error;
         st.detail = !error.empty() ? error :
-            available ? std::wstring(L"Ready. Choose an engine and switch it on.")
+            available ? std::wstring(L"Ready. Switch it on to use the default model for this GPU, or choose a model file first.")
                       : std::wstring(L"Not built into this version of DirectView yet.");
         return st;
     }
@@ -617,7 +628,8 @@ private:
                 case UiCommand::ExperimentalChanged: ApplyExperimental(); break;
                 case UiCommand::ChooseEngineFile: {
                     const auto path = PickFile(hwnd_,
-                        L"Engines and models (*.engine;*.plan;*.trt;*.onnx)\0*.engine;*.plan;*.trt;*.onnx\0All files\0*.*\0");
+                        L"Engines and models (*.engine;*.plan;*.trt;*.onnx)\0*.engine;*.plan;*.trt;*.onnx\0All files\0*.*\0",
+                        ShippedModelFolder(e.index == 0 ? L"nire" : L"rife"));
                     if (path.empty()) break;
                     (e.index == 0 ? settings_.nire.enginePath : settings_.rife.enginePath) = path;
                     ApplyExperimental();
@@ -670,6 +682,7 @@ private:
         info.videoHeight = frameHeight_;
         info.nire = NireStatus();
         info.rife = RifeStatus();
+        info.rifeOrtBackend = RifeOrtBackendAvailable();
         return info;
     }
 
@@ -1327,5 +1340,3 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     dvlog::Shutdown();
     return code;
 }
-
-#endif // _WIN32

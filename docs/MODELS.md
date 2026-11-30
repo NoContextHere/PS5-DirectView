@@ -95,8 +95,10 @@ What the table says:
 * "Beats blend" counts are low because the footage is a compressed video:
   on nearly still shots a 50/50 blend of two frames averages away the encoder
   noise and scores well. The mean and the fast-motion shots are what matter.
-* 4.15 lite scored highest on average, but the exporter (`tools/rife`) only
-  builds 4.22-4.26 networks. It is a candidate if it gets added there.
+* 4.15 lite scored highest on average, but only by 0.3 dB over 4.25 on 21
+  triplets (the medians are equal), at 2.3 times the cost of 4.25 lite. It
+  ships as an extra you can pick, together with the other versions in the
+  table (see "Extra models" below).
 * 4.26 was the original target; 4.25 scores the same or a little better at the
   same cost, so 4.25 ships.
 
@@ -175,7 +177,9 @@ with card damage, and clearly better on the perceptual ones (GMSD, LPIPS). It
 also beats the best ready-made model on PSNR at 1/23 of its cost. SPAN 48
 still scores better on LPIPS (perceptual), clearly so on clean input: it was
 trained to restore texture and spends 23 times the compute on it. Models like
-that are worth picking by hand on a fast card, not as defaults.
+that are worth picking by hand on a fast card, not as defaults. This one
+breaks down when exported to FP16 (7.5 dB in the export check), so four other
+ready-made models ship as extras instead (see "Extra models").
 
 FSR 1 (DirectView's built-in non-neural upscaler) is a sharpened
 Lanczos-class filter; it was not scored separately here.
@@ -185,6 +189,55 @@ down from real 4K the way a perfect capture would be. A PS5 renders at its
 own resolution with its own anti-aliasing and sharpening, so the gain on your
 games may be smaller or larger. Training on your own captures
 (docs/NIRE.md) is how to get a model tuned to them.
+
+## Extra models
+
+The NVIDIA download also ships models that no rule picks, for you to try by
+hand: in **Experimental**, click the file button next to NIRE or RIFE (it
+opens in `models\nire` or `models\rife`) and choose one. They are listed in
+`manifest.json` (marked `"extra": true`) and in `LICENSES.md` like the
+defaults.
+
+**Frame generation** (scores from the table above, flow scale 1.0):
+
+| File in `models\rife` | Model | GFLOP @1080p | PSNR mean | Why it is there |
+|---|---|---|---|---|
+| `rife_v4.15-lite_s1.0_fp16.onnx` | RIFE 4.15 lite | 110 | 35.21 | best average score here |
+| `rife_v4.6_s1.0_fp16.onnx` | RIFE 4.6 | 175 | 34.56 | older design without the feature encoder, widely used in other tools |
+| `rife_v4.17-lite_s1.0_fp16.onnx` | RIFE 4.17 lite | 110 | 34.19 | to compare on your games |
+| `rife_v4.18_s1.0_fp16.onnx` | RIFE 4.18 | 232 | 34.36 | to compare on your games |
+| `rife_v4.22-lite_s1.0_fp16.onnx` | RIFE 4.22 lite | 106 | 34.24 | to compare on your games |
+| `rife_v4.22_s1.0_fp16.onnx` | RIFE 4.22 | 241 | 34.42 | to compare on your games |
+| `rife_v4.26_s1.0_fp16.onnx` | RIFE 4.26 | 93 | 34.80 | Practical-RIFE's general recommendation |
+| `rife_v4.26-heavy_s1.0_fp16.onnx` | RIFE 4.26 heavy | 106 | 34.35 | to compare on your games |
+
+All of them beat the blend in `check_pack.py` as shipped (FP16 files). The
+defaults are `rife_v4.25-lite`, `rife_v4.25` and `rife_v4.25-heavy` in the
+same folder. Any other RIFE 4.6 or 4.13 to 4.26 model can be exported with
+`tools/rife/export_onnx.py`.
+
+**Upscalers**, ready-made models from OpenModelDB, scored on the same 33 crops
+as above (LPIPS is perceptual: lower is better):
+
+| File in `models\nire` | Model | Licence | GFLOP 1080p->4K | PSNR clean / card | LPIPS clean / card |
+|---|---|---|---|---|---|
+| `2x-NomosUni-compact-multijpg.onnx` | NomosUni Compact multijpg, by Helaman | CC-BY-4.0 | 2,482 | 38.80 / 36.75 | 0.060 / 0.093 |
+| `2x-Compact-Pretrain.onnx` | Compact pretrain, by zarxrax | WTFPL | 2,482 | 37.70 / 36.61 | 0.069 / 0.107 |
+| `2x-UltraCompact-Pretrain.onnx` | UltraCompact pretrain, by zarxrax | WTFPL | 1,259 | 37.58 / 36.53 | 0.077 / 0.119 |
+| `2x-HFA2k-compact-multijpg.onnx` | HFA2k Compact multijpg (anime), by Helaman | CC-BY-4.0 | 2,482 | 38.11 / 36.76 | 0.079 / 0.124 |
+| (default) `nire_small_x2.onnx` | NIRE small | AGPL-3.0 | 75 | 39.99 / 38.05 | 0.078 / 0.142 |
+| (for comparison) Lanczos | | | 0 | 38.75 / 37.25 | 0.113 / 0.174 |
+
+With capture-card damage all four beat NIRE small and Lanczos on LPIPS,
+NomosUni Compact by the most; on clean frames only NomosUni Compact and
+Compact pretrain are clearly ahead of NIRE small, and NIRE small keeps the
+best PSNR. They cost 17 to 33 times as much as NIRE small. Expect them to keep up only on the fastest cards, if at all,
+and watch the stage timings (H): when a frame takes too long, DirectView
+shows the last one again. HFA2k is trained on anime, so it suits anime-style
+and cel-shaded games more than this film footage. NomosUni SPAN multijpg ldl
+scores best on clean LPIPS but was left out: it trades PSNR for generated
+detail and falls below bilinear on PSNR, which `check_pack.py` treats as a
+broken file.
 
 ## Your own default
 
@@ -228,5 +281,7 @@ class. To see what yours really does:
 
 The RIFE weights are Practical-RIFE's (hzwer), MIT. The NIRE weights were
 trained by this project on Blender Foundation films (CC-BY 3.0) and are
-under DirectView's own licence (AGPL-3.0). `models\LICENSES.md` lists every
-file with its source.
+under DirectView's own licence (AGPL-3.0). The extra upscalers are by
+Helaman (CC-BY-4.0) and zarxrax (WTFPL) from OpenModelDB, converted to FP16
+ONNX by `tools/models/export_sr.py`. `models\LICENSES.md` lists every file
+with its source.

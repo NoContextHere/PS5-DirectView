@@ -12,18 +12,12 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
   #include <windows.h>
   #include <d2d1_1.h>
   #include <dwrite.h>
   #include <wrl/client.h>
-#endif
 
-#ifdef _WIN32
 using UiStringT = std::wstring;
-#else
-using UiStringT = std::string;
-#endif
 
 struct Settings {
     bool fsrUpscaling = false;
@@ -78,6 +72,7 @@ struct UiInfo {
     unsigned videoWidth = 0, videoHeight = 0;
     // Experimental stages.
     StageStatus nire, rife;
+    bool rifeOrtBackend = false; // RIFE's optional ONNX Runtime CUDA backend is compiled in
 };
 
 enum class UiCommand {
@@ -98,7 +93,6 @@ struct UiEvent {
     int index = 0;
 };
 
-#ifdef _WIN32
 
 class Ui {
 public:
@@ -226,57 +220,3 @@ private:
     ULONGLONG cleanTick_ = 0;
 };
 
-#else
-
-// macOS Ui: hosts a native NSMenu + a borderless overlay NSWindow that draws
-// the DirectView controls with CoreGraphics on top of the Metal view.
-// Draw() is called once per frame from Renderer_Mac.mm's overlay callback.
-class Ui {
-public:
-    using RectF = struct { float left, top, right, bottom; };
-    using SizeF = struct { float width, height; };
-
-    Ui();
-    ~Ui();
-    Ui(const Ui&) = delete;
-    Ui& operator=(const Ui&) = delete;
-
-    // ctx: CGContextRef bridged as void*.
-    void Initialize(void* cgContext);
-    void Draw(void* cgContext, const RectF& video, Settings& settings, const UiInfo& info);
-
-    bool MouseMove(float x, float y);
-    bool MouseDown(float x, float y);
-    bool MouseUp();
-    bool Wheel(float x, float y, float delta);
-    void Activity();
-    bool ControlsVisible() const;
-    bool SettingsOpen() const;
-    void ToggleSettings();
-    void OpenController();
-    void CloseSettings();
-    bool RightDown(float x, float y);
-
-    bool TextFocused() const;
-    bool OnChar(uint32_t ch);     // UTF-32 codepoint
-    bool OnTextKey(int keyCode, bool ctrl);
-    const PairForm& Pair() const { return pair_; }
-    void ClearPin() { pair_.pin.clear(); }
-
-    bool Listening() const;
-    void AssignBinding(Settings& settings, InputCode code);
-    void CancelListening();
-    std::vector<UiEvent> TakeEvents();
-
-    bool LoadOverlayImage(void* cgContext, const std::string& path);
-    void ClearOverlayImage();
-
-private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-    PairForm pair_;
-    std::vector<UiEvent> events_;
-    friend struct Impl;
-};
-
-#endif

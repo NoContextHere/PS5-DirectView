@@ -6,8 +6,9 @@ Usage (any PC with Python 3.10+; no GPU needed):
     python export_onnx.py --model 4.26 --checkpoint models/flownet_v4.26.pkl \
         --precision fp16 --scale 1.0 --output models/rife_v4.26_s1.0_fp16.onnx
 
---model: 4.22, 4.22-lite, 4.25, 4.25-lite, 4.25-heavy, 4.26, 4.26-heavy
-(vs-rife spellings such as 4.25.lite are accepted too).
+--model: 4.6, 4.13 to 4.26, plus 4.15-lite, 4.16-lite, 4.17-lite, 4.22-lite,
+4.25-lite, 4.25-heavy and 4.26-heavy (vs-rife spellings such as 4.25.lite are
+accepted too; ifnet.ARCHS is the full list).
 
 One file works at any capture size: height and width are dynamic in the
 graph. DirectView pads the capture on the GPU (edge replication) to a

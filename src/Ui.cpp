@@ -1,6 +1,5 @@
 #include "Ui.h"
 
-#ifdef _WIN32
 #include "MouseTranslator.h"
 
 #include <wincodec.h>
@@ -1362,8 +1361,7 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
             y = SliderRow(y, L"Tile size", n.tileSize, 128, 1024, L" px", changed);
             y = SliderRow(y, L"Tile overlap", n.tileOverlap, 0, 128, L" px", changed);
         }
-        y = ToggleRow(y, L"Temporal reconstruction (NIRE-T1)",
-                      L"Uses one previous frame; needs a T1 model", n.temporal, changed);
+        // NIRE-T1 (temporal) is not built yet, so it has no switch here.
         y = ToggleRow(y, L"Show NIRE timings in overlay", L"", n.showTimings, changed);
     }
 
@@ -1396,7 +1394,9 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
         if (r.enginePath.empty())
             y = Paragraph(y, L"With no file chosen, the default model for this GPU is used when one is "
                              L"installed. Precision and flow scale come from the file.", kFaint, 18);
-        y = Segmented(y, L"Backend", {L"TensorRT", L"CUDA (ONNX)"}, r.backend, changed);
+        // The ONNX Runtime CUDA backend is optional at build time; only offer it when it's there.
+        if (info.rifeOrtBackend)
+            y = Segmented(y, L"Backend", {L"TensorRT", L"CUDA (ONNX)"}, r.backend, changed);
         y = Segmented(y, L"Pacing", {L"Smooth", L"Low latency"}, r.pacing, changed);
         y = Paragraph(y, r.pacing == 0
                              ? L"Every frame is shown for the same time. Real frames wait for RIFE as well."
@@ -1498,4 +1498,3 @@ void Ui::AssignBinding(Settings& settings, InputCode code) {
     events_.push_back({UiCommand::InputChanged});
 }
 
-#endif // _WIN32

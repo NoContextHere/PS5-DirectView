@@ -1,21 +1,16 @@
 cmake_minimum_required(VERSION 3.23)
-project(PS5DirectView VERSION 1.3.0 LANGUAGES C CXX)
+project(PS5DirectView VERSION 1.4.0 LANGUAGES C CXX)
 
-if(APPLE)
-  enable_language(OBJC)
-  enable_language(OBJCXX)
-endif()
-
+# DirectView is a Windows 10/11 x64 app (Direct3D 11, Media Foundation, Raw
+# Input). On other systems only the portable unit tests can be configured, so
+# they can be run on a Linux dev box or CI machine; the app itself is not built.
 if(WIN32)
   set(PS5DV_WIN TRUE)
-elseif(APPLE)
-  set(PS5DV_MAC TRUE)
+  if(NOT MSVC)
+    message(FATAL_ERROR "On Windows build with the Visual Studio 2022 MSVC x64 toolchain.")
+  endif()
 else()
-  message(FATAL_ERROR "PS5 DirectView targets Windows 10/11 or macOS 12+.")
-endif()
-
-if(PS5DV_WIN AND NOT MSVC)
-  message(FATAL_ERROR "On Windows build with the Visual Studio 2022 MSVC x64 toolchain.")
+  message(STATUS "PS5 DirectView is Windows-only: configuring the portable unit tests only.")
 endif()
 
 # Static CRT on Windows for a single self-contained exe.
@@ -25,20 +20,10 @@ if(PS5DV_WIN)
   set(PS5DV_WIN_DEFS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 endif()
 
-# macOS: target modern Apple frameworks; universal build (arm64 + x86_64).
-if(PS5DV_MAC)
-  if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version" FORCE)
-  endif()
-  if(NOT CMAKE_OSX_ARCHITECTURES)
-    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal build" FORCE)
-  endif()
-endif()
-
 # Remote Play input backend (chiaki-ng core, LAN only, no A/V decoding).
 add_subdirectory(third_party EXCLUDE_FROM_ALL)
 
-# Portable sources shared across platforms.
+# App sources.
 set(PS5DV_SHARED_SRC
   src/main.cpp
   src/Capture.cpp
@@ -119,6 +104,7 @@ if(PS5DV_WIN)
   set_target_properties(PS5DirectView PROPERTIES
     OUTPUT_NAME "PS5DirectView"
     VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:PS5DirectView>")
+  target_compile_features(PS5DirectView PRIVATE cxx_std_20)
   # Default NIRE/RIFE models per GPU class (models/manifest.json, docs/MODELS.md),
   # next to the exe where the app looks for them.
   if((DIRECTVIEW_ENABLE_NIRE OR DIRECTVIEW_ENABLE_RIFE) AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/models/manifest.json")
@@ -127,85 +113,17 @@ if(PS5DV_WIN)
   endif()
 endif()
 
-if(PS5DV_MAC)
-  set(PS5DV_MAC_SRC
-    src/mac/MacEntry.mm
-    src/mac/Capture_Mac.mm
-    src/mac/Renderer_Mac.mm
-    src/mac/Audio_Mac.mm
-    src/mac/InputManager_Mac.mm
-    src/mac/Ui_Mac.mm
-    src/mac/SecureStore_Mac.mm
-    src/mac/RemotePlayClient_Mac.cpp
-    src/mac/MacApp.h
-    src/mac/MacApp.mm
-  )
-
-  add_executable(PS5DirectView MACOSX_BUNDLE ${PS5DV_SHARED_SRC} ${PS5DV_MAC_SRC})
-  target_compile_options(PS5DirectView PRIVATE
-    -Wall -Wno-unused-parameter -Wno-deprecated-declarations)
-  foreach(_src IN LISTS PS5DV_MAC_SRC)
-    if(_src MATCHES "\\.mm$")
-      set_source_files_properties(${_src} PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-    endif()
-  endforeach()
-  target_include_directories(PS5DirectView PRIVATE src src/mac)
-
-  find_library(FW_COCOA Cocoa REQUIRED)
-  find_library(FW_METAL Metal REQUIRED)
-  find_library(FW_METALKIT MetalKit REQUIRED)
-  find_library(FW_QUARTZCORE QuartzCore REQUIRED)
-  find_library(FW_COREVIDEO CoreVideo REQUIRED)
-  find_library(FW_COREMEDIA CoreMedia REQUIRED)
-  find_library(FW_COREMEDIAIO CoreMediaIO REQUIRED)
-  find_library(FW_AVFOUNDATION AVFoundation REQUIRED)
-  find_library(FW_COREAUDIO CoreAudio REQUIRED)
-  find_library(FW_AUDIOTOOLBOX AudioToolbox REQUIRED)
-  find_library(FW_AUDIOUNIT AudioUnit)
-  find_library(FW_IOKIT IOKit REQUIRED)
-  find_library(FW_CORETEXT CoreText REQUIRED)
-  find_library(FW_COREGRAPHICS CoreGraphics REQUIRED)
-  find_library(FW_IMAGEIO ImageIO REQUIRED)
-  find_library(FW_APPKIT AppKit REQUIRED)
-  find_library(FW_FOUNDATION Foundation REQUIRED)
-  find_library(FW_SECURITY Security REQUIRED)
-  find_library(FW_SYSTEMCONFIG SystemConfiguration REQUIRED)
-  find_library(FW_VIDEOTOOLBOX VideoToolbox REQUIRED)
-
-  target_link_libraries(PS5DirectView PRIVATE
-    chiaki_core
-    ${FW_COCOA} ${FW_METAL} ${FW_METALKIT} ${FW_QUARTZCORE}
-    ${FW_COREVIDEO} ${FW_COREMEDIA} ${FW_COREMEDIAIO} ${FW_AVFOUNDATION}
-    ${FW_COREAUDIO} ${FW_AUDIOTOOLBOX} ${FW_AUDIOUNIT}
-    ${FW_IOKIT} ${FW_CORETEXT} ${FW_COREGRAPHICS} ${FW_IMAGEIO}
-    ${FW_APPKIT} ${FW_FOUNDATION} ${FW_SECURITY}
-    ${FW_SYSTEMCONFIG} ${FW_VIDEOTOOLBOX}
-  )
-
-  set_target_properties(PS5DirectView PROPERTIES
-    OUTPUT_NAME "PS5DirectView"
-    MACOSX_BUNDLE TRUE
-    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/src/mac/Info.plist.in"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "dev.ps5directview.app"
-    MACOSX_BUNDLE_BUNDLE_NAME "PS5 DirectView"
-    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-    MACOSX_BUNDLE_COPYRIGHT "AGPL-3.0"
-  )
-endif()
-
-target_compile_features(PS5DirectView PRIVATE cxx_std_20)
-
-# Offline unit tests (portable on both platforms).
-add_executable(InputTests EXCLUDE_FROM_ALL
-  tests/InputTests.cpp
-  src/ControllerState.cpp
-  src/InputSettings.cpp
-  src/MouseTranslator.cpp
-)
-target_include_directories(InputTests PRIVATE src)
-target_compile_features(InputTests PRIVATE cxx_std_20)
+# Offline unit tests. InputTests uses Windows virtual-key codes; the rest are
+# portable C++ and also build on Linux (see the note at the top).
 if(PS5DV_WIN)
+  add_executable(InputTests EXCLUDE_FROM_ALL
+    tests/InputTests.cpp
+    src/ControllerState.cpp
+    src/InputSettings.cpp
+    src/MouseTranslator.cpp
+  )
+  target_include_directories(InputTests PRIVATE src)
+  target_compile_features(InputTests PRIVATE cxx_std_20)
   target_compile_definitions(InputTests PRIVATE ${PS5DV_WIN_DEFS})
   target_compile_options(InputTests PRIVATE /W4 /EHsc /utf-8 /permissive-)
   target_link_libraries(InputTests PRIVATE advapi32 user32)

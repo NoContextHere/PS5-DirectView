@@ -1,7 +1,6 @@
 #include "CrashHandler.h"
 #include "Log.h"
 
-#ifdef _WIN32
 
 #include <windows.h>
 #include <dbghelp.h>
@@ -708,14 +707,3 @@ void MarkSessionCleanExit() {
 
 } // namespace dvcrash
 
-#else // !_WIN32
-
-namespace dvcrash {
-void Install() {}
-std::wstring ReportFatal(const char*) { return {}; }
-void Heartbeat() noexcept {}
-void MarkSessionStart() {}
-void MarkSessionCleanExit() {}
-} // namespace dvcrash
-
-#endif

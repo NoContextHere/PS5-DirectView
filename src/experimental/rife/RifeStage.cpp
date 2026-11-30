@@ -773,6 +773,14 @@ private:
 
 bool RifeBackendAvailable() { return true; }
 
+bool RifeOrtBackendAvailable() {
+#ifdef DIRECTVIEW_RIFE_ORT
+    return true;
+#else
+    return false;
+#endif
+}
+
 std::unique_ptr<IRifeStage> CreateRifeStage(ID3D11Device* device, const RifeSettings& settings,
                                             std::wstring& error) {
     try {

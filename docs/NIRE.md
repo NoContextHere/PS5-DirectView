@@ -2,7 +2,8 @@
 
 NIRE is an optional neural upscaler for DirectView. It takes the captured frame
 (for example 2560x1440) and reconstructs a 3840x2160 image with a small
-game-specific network running in TensorRT on an NVIDIA GPU. It sits in the
+neural network running in TensorRT on an NVIDIA GPU: DirectView's own default
+model, a ready-made upscaler, or one you train on your own game. It sits in the
 renderer's upscale hook (see [ARCHITECTURE.md](ARCHITECTURE.md)), is off by
 default, and is switched on in the **Experimental** tab.
 
@@ -28,7 +29,7 @@ RTX 2070 Super, and the full workflow from captures to a running engine.
 | Benchmarks with median / P95 / P99, preset sweep | Built (`benchmark.py`), needs a GPU |
 | Quality evaluation vs bilinear/bicubic on unseen sessions | Built (`evaluate.py`) |
 | In-app stage: CUDA/D3D11 interop, no CPU copies, at most one frame on the GPU, tiling, timings, drop count | Built (`src/experimental/nire/`) |
-| Trained weights | **None shipped.** You train them on your PC with your captures. |
+| Trained weights | Shipped in the NVIDIA download (`models\nire`): NIRE small x2, the default for now on every GPU class, plus four ready-made upscalers from OpenModelDB to pick by hand ([MODELS.md](MODELS.md), "Extra models"). A model trained on your own game's captures can still do better. |
 | RTX 2070 Super benchmark numbers | **Not measured yet.** Needs your PC. |
 | NIRE-T1 (temporal) | Not built. Design notes below. |
 | INT8 | Not built. Notes below. |
@@ -380,8 +381,7 @@ one previous output frame (never future frames), a lightweight flow or
 feature alignment, a per-pixel confidence that falls with motion error,
 occlusion and scene-cut detection that discards history, and a fallback to the
 SR1 result when confidence is low. It must stay optional, and SR1 must never
-depend on it. The `temporal` switch exists in the UI; with it on, DirectView
-currently says T1 is not built and runs SR1. Any warp should run in FP32
+depend on it. The Experimental tab has no switch for it until it is built. Any warp should run in FP32
 (FP16 grid coordinates are only about 0.6 px accurate at 2560 wide).
 
 **INT8.** TensorRT 11 uses explicit quantization (Q/DQ nodes in the ONNX, for

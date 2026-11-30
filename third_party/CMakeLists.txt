@@ -13,9 +13,9 @@ if(WIN32 AND MSVC)
   set(TP_C_DEFS _CRT_SECURE_NO_WARNINGS _WINSOCK_DEPRECATED_NO_WARNINGS WIN32_LEAN_AND_MEAN
       NOMINMAX _WIN32_WINNT=0x0A00)
 else()
-  # clang / Apple
+  # GCC / Clang: only used to build the portable unit tests (CryptoTests) on Linux.
   set(TP_C_OPTIONS -w -fno-strict-aliasing)
-  set(TP_C_DEFS _DARWIN_C_SOURCE _POSIX_C_SOURCE=200809L)
+  set(TP_C_DEFS _GNU_SOURCE)
 endif()
 
 # ------------------------------------------------------------------ mbedtls
@@ -77,20 +77,10 @@ if(WIN32 AND MSVC)
   target_compile_options(chiaki_core PRIVATE ${TP_C_OPTIONS} /FImalloc.h)
   target_link_libraries(chiaki_core PUBLIC tp_mbedtls tp_nanopb tp_jerasure
     ws2_32 wsock32 bcrypt iphlpapi)
-elseif(APPLE)
-  # Darwin clang: force-include alloca.h and alias MSVC's _alloca to POSIX alloca
-  # so the VLA patch (patches/chiaki-msvc-no-vla.patch) compiles unchanged.
-  # Also silence chiaki's -Wincompatible-pointer-types / signed-compare noise.
-  target_compile_options(chiaki_core PRIVATE ${TP_C_OPTIONS}
-    -include alloca.h
-    -Wno-incompatible-pointer-types -Wno-pointer-sign -Wno-unused-function
-    -Wno-sign-compare -Wno-tautological-pointer-compare
-    -Wno-implicit-function-declaration)
-  target_compile_definitions(chiaki_core PRIVATE
-    _alloca=alloca
-    _DARWIN_UNLIMITED_SELECT=1 __APPLE_USE_RFC_3542=1)
-  find_library(CHIAKI_FW_CORESERVICES CoreServices REQUIRED)
-  target_link_libraries(chiaki_core PUBLIC tp_mbedtls tp_nanopb tp_jerasure
-    ${CHIAKI_FW_CORESERVICES})
-  # Darwin: no bcrypt/iphlpapi; sockets are in libSystem (no explicit link needed).
+else()
+  # GCC / Clang (Linux test builds): alias MSVC's _alloca to POSIX alloca so the
+  # VLA patch (patches/chiaki-msvc-no-vla.patch) compiles unchanged.
+  target_compile_options(chiaki_core PRIVATE ${TP_C_OPTIONS} -include alloca.h)
+  target_compile_definitions(chiaki_core PRIVATE _alloca=alloca)
+  target_link_libraries(chiaki_core PUBLIC tp_mbedtls tp_nanopb tp_jerasure pthread)
 endif()

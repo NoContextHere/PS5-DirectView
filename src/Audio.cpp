@@ -1,6 +1,5 @@
 #include "Audio.h"
 
-#ifdef _WIN32
 #include <initguid.h>
 #include <audioclient.h>
 #include <avrt.h>
@@ -438,4 +437,3 @@ void AudioPassthrough::Worker(std::wstring videoLink) {
     running_ = false;
 }
 
-#endif // _WIN32

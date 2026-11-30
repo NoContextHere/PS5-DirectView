@@ -207,7 +207,7 @@ private:
             if (!digits()) return Fail("bad number");
         }
         // Classic-locale stream: strtod would misread "1.5" under a comma-decimal
-        // locale, and floating-point from_chars is missing from older libc++ (macOS CI).
+        // locale, and floating-point from_chars is missing from older libc++.
         std::istringstream in(std::string(s_.substr(start, pos_ - start)));
         in.imbue(std::locale::classic());
         double d = 0.0;

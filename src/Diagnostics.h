@@ -4,7 +4,6 @@
 // cheap probes the 1 Hz status timer uses for the periodic stats line.
 // Windows only; see docs/DIAGNOSTICS.md for what each line means.
 
-#ifdef _WIN32
 
 #include <windows.h>
 #include <d3d11.h>
@@ -40,4 +39,3 @@ std::string HResultText(HRESULT hr);
 
 } // namespace dvdiag
 
-#endif
