@@ -44,13 +44,6 @@ struct RpStatus {
     bool discovering = false;
     std::vector<FoundConsole> found;
     double rttMs = 0.0;
-    unsigned mtu = 0;
-#ifdef _WIN32
-    ULONGLONG connectedSinceTick = 0;
-#else
-    std::uint64_t connectedSinceTick = 0; // mach_absolute_time ns
-#endif
-    std::uint64_t padsSubmitted = 0;
     double submitAvgUs = 0.0, submitMaxUs = 0.0;
 };
 

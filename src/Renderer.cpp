@@ -134,61 +134,47 @@ float4 FsrEasuRF(float2 p) { return plane0.GatherRed(linearSampler,p); }
 float4 FsrEasuGF(float2 p) { return plane0.GatherGreen(linearSampler,p); }
 float4 FsrEasuBF(float2 p) { return plane0.GatherBlue(linearSampler,p); }
  void FsrEasuTapF(
- inout float3 aC, 
- inout float aW, 
- float2 off, 
- float2 dir, 
- float2 len, 
- float lob, 
- float clp, 
- float3 c){ 
-  
+ inout float3 aC,
+ inout float aW,
+ float2 off,
+ float2 dir,
+ float2 len,
+ float lob,
+ float clp,
+ float3 c){
+
   float2 v;
   v.x=(off.x*( dir.x))+(off.y*dir.y);
   v.y=(off.x*(-dir.y))+(off.y*dir.x);
-  
+
   v*=len;
-  
+
   float d2=v.x*v.x+v.y*v.y;
-  
+
   d2=min(d2,clp);
-  
-  
-  
-  
-  
-  
-  
+
   float wB=float(2.0/5.0)*d2+float(-1.0);
   float wA=lob*d2+float(-1.0);
   wB*=wB;
   wA*=wA;
   wB=float(25.0/16.0)*wB+float(-(25.0/16.0-1.0));
   float w=wB*wA;
-  
+
   aC+=c*w;aW+=w;}
 
- 
  void FsrEasuSetF(
  inout float2 dir,
  inout float len,
  float2 pp,
  bool biS,bool biT,bool biU,bool biV,
  float lA,float lB,float lC,float lD,float lE){
-  
-  
-  
+
   float w = float(0.0);
   if(biS)w=(float(1.0)-pp.x)*(float(1.0)-pp.y);
   if(biT)w=           pp.x *(float(1.0)-pp.y);
   if(biU)w=(float(1.0)-pp.x)*           pp.y ;
   if(biV)w=           pp.x *           pp.y ;
-  
-  
-  
-  
-  
-  
+
   float dc=lD-lC;
   float cb=lC-lB;
   float lenX=max(abs(dc),abs(cb));
@@ -198,7 +184,7 @@ float4 FsrEasuBF(float2 p) { return plane0.GatherBlue(linearSampler,p); }
   lenX=saturate(abs(dirX)*lenX);
   lenX*=lenX;
   len+=lenX*w;
-  
+
   float ec=lE-lC;
   float ca=lC-lA;
   float lenY=max(abs(ec),abs(ca));
@@ -211,35 +197,18 @@ float4 FsrEasuBF(float2 p) { return plane0.GatherBlue(linearSampler,p); }
 
  void FsrEasuF(
  out float3 pix,
- uint2 ip, 
- float4 con0, 
+ uint2 ip,
+ float4 con0,
  float4 con1,
  float4 con2,
  float4 con3){
 
-  
   float2 pp=float2(ip)*con0.xy+con0.zw;
   float2 fp=floor(pp);
   pp-=fp;
 
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
   float2 p0=fp*con1.xy+con1.zw;
-  
+
   float2 p1=p0+con2.xy;
   float2 p2=p0+con2.zw;
   float2 p3=p0+con3.xy;
@@ -256,12 +225,11 @@ float4 FsrEasuBF(float2 p) { return plane0.GatherBlue(linearSampler,p); }
   float4 zzonG=FsrEasuGF(p3);
   float4 zzonB=FsrEasuBF(p3);
 
-  
   float4 bczzL=bczzB*float4(0.5,0.5,0.5,0.5)+(bczzR*float4(0.5,0.5,0.5,0.5)+bczzG);
   float4 ijfeL=ijfeB*float4(0.5,0.5,0.5,0.5)+(ijfeR*float4(0.5,0.5,0.5,0.5)+ijfeG);
   float4 klhgL=klhgB*float4(0.5,0.5,0.5,0.5)+(klhgR*float4(0.5,0.5,0.5,0.5)+klhgG);
   float4 zzonL=zzonB*float4(0.5,0.5,0.5,0.5)+(zzonR*float4(0.5,0.5,0.5,0.5)+zzonG);
-  
+
   float bL=bczzL.x;
   float cL=bczzL.y;
   float iL=ijfeL.x;
@@ -274,7 +242,7 @@ float4 FsrEasuBF(float2 p) { return plane0.GatherBlue(linearSampler,p); }
   float gL=klhgL.w;
   float oL=zzonL.z;
   float nL=zzonL.w;
-  
+
   float2 dir=float2(0.0,0.0);
   float len=float(0.0);
   FsrEasuSetF(dir,len,pp,true, false,false,false,bL,eL,fL,gL,jL);
@@ -282,7 +250,6 @@ float4 FsrEasuBF(float2 p) { return plane0.GatherBlue(linearSampler,p); }
   FsrEasuSetF(dir,len,pp,false,false,true ,false,fL,iL,jL,kL,nL);
   FsrEasuSetF(dir,len,pp,false,false,false,true ,gL,jL,kL,lL,oL);
 
-  
   float2 dir2=dir*dir;
   float dirR=dir2.x+dir2.y;
   bool zro=dirR<float(1.0/32768.0);
@@ -290,47 +257,38 @@ float4 FsrEasuBF(float2 p) { return plane0.GatherBlue(linearSampler,p); }
   dirR=zro?float(1.0):dirR;
   dir.x=zro?float(1.0):dir.x;
   dir*=float2(dirR,dirR);
-  
+
   len=len*float(0.5);
   len*=len;
-  
+
   float stretch=(dir.x*dir.x+dir.y*dir.y)*safeRcp(max(abs(dir.x),abs(dir.y)));
-  
-  
-  
+
   float2 len2=float2(float(1.0)+(stretch-float(1.0))*len,float(1.0)+float(-0.5)*len);
-  
-  
+
   float lob=float(0.5)+float((1.0/4.0-0.04)-0.5)*len;
-  
+
   float clp=safeRcp(lob);
 
-  
-  
-  
-  
-  
   float3 min4=min(min3(float3(ijfeR.z,ijfeG.z,ijfeB.z),float3(klhgR.w,klhgG.w,klhgB.w),float3(ijfeR.y,ijfeG.y,ijfeB.y)),
                float3(klhgR.x,klhgG.x,klhgB.x));
   float3 max4=max(max3(float3(ijfeR.z,ijfeG.z,ijfeB.z),float3(klhgR.w,klhgG.w,klhgB.w),float3(ijfeR.y,ijfeG.y,ijfeB.y)),
                float3(klhgR.x,klhgG.x,klhgB.x));
-  
+
   float3 aC=float3(0.0,0.0,0.0);
   float aW=float(0.0);
-  FsrEasuTapF(aC,aW,float2( 0.0,-1.0)-pp,dir,len2,lob,clp,float3(bczzR.x,bczzG.x,bczzB.x)); 
-  FsrEasuTapF(aC,aW,float2( 1.0,-1.0)-pp,dir,len2,lob,clp,float3(bczzR.y,bczzG.y,bczzB.y)); 
-  FsrEasuTapF(aC,aW,float2(-1.0, 1.0)-pp,dir,len2,lob,clp,float3(ijfeR.x,ijfeG.x,ijfeB.x)); 
-  FsrEasuTapF(aC,aW,float2( 0.0, 1.0)-pp,dir,len2,lob,clp,float3(ijfeR.y,ijfeG.y,ijfeB.y)); 
-  FsrEasuTapF(aC,aW,float2( 0.0, 0.0)-pp,dir,len2,lob,clp,float3(ijfeR.z,ijfeG.z,ijfeB.z)); 
-  FsrEasuTapF(aC,aW,float2(-1.0, 0.0)-pp,dir,len2,lob,clp,float3(ijfeR.w,ijfeG.w,ijfeB.w)); 
-  FsrEasuTapF(aC,aW,float2( 1.0, 1.0)-pp,dir,len2,lob,clp,float3(klhgR.x,klhgG.x,klhgB.x)); 
-  FsrEasuTapF(aC,aW,float2( 2.0, 1.0)-pp,dir,len2,lob,clp,float3(klhgR.y,klhgG.y,klhgB.y)); 
-  FsrEasuTapF(aC,aW,float2( 2.0, 0.0)-pp,dir,len2,lob,clp,float3(klhgR.z,klhgG.z,klhgB.z)); 
-  FsrEasuTapF(aC,aW,float2( 1.0, 0.0)-pp,dir,len2,lob,clp,float3(klhgR.w,klhgG.w,klhgB.w)); 
-  FsrEasuTapF(aC,aW,float2( 1.0, 2.0)-pp,dir,len2,lob,clp,float3(zzonR.z,zzonG.z,zzonB.z)); 
-  FsrEasuTapF(aC,aW,float2( 0.0, 2.0)-pp,dir,len2,lob,clp,float3(zzonR.w,zzonG.w,zzonB.w)); 
+  FsrEasuTapF(aC,aW,float2( 0.0,-1.0)-pp,dir,len2,lob,clp,float3(bczzR.x,bczzG.x,bczzB.x));
+  FsrEasuTapF(aC,aW,float2( 1.0,-1.0)-pp,dir,len2,lob,clp,float3(bczzR.y,bczzG.y,bczzB.y));
+  FsrEasuTapF(aC,aW,float2(-1.0, 1.0)-pp,dir,len2,lob,clp,float3(ijfeR.x,ijfeG.x,ijfeB.x));
+  FsrEasuTapF(aC,aW,float2( 0.0, 1.0)-pp,dir,len2,lob,clp,float3(ijfeR.y,ijfeG.y,ijfeB.y));
+  FsrEasuTapF(aC,aW,float2( 0.0, 0.0)-pp,dir,len2,lob,clp,float3(ijfeR.z,ijfeG.z,ijfeB.z));
+  FsrEasuTapF(aC,aW,float2(-1.0, 0.0)-pp,dir,len2,lob,clp,float3(ijfeR.w,ijfeG.w,ijfeB.w));
+  FsrEasuTapF(aC,aW,float2( 1.0, 1.0)-pp,dir,len2,lob,clp,float3(klhgR.x,klhgG.x,klhgB.x));
+  FsrEasuTapF(aC,aW,float2( 2.0, 1.0)-pp,dir,len2,lob,clp,float3(klhgR.y,klhgG.y,klhgB.y));
+  FsrEasuTapF(aC,aW,float2( 2.0, 0.0)-pp,dir,len2,lob,clp,float3(klhgR.z,klhgG.z,klhgB.z));
+  FsrEasuTapF(aC,aW,float2( 1.0, 0.0)-pp,dir,len2,lob,clp,float3(klhgR.w,klhgG.w,klhgB.w));
+  FsrEasuTapF(aC,aW,float2( 1.0, 2.0)-pp,dir,len2,lob,clp,float3(zzonR.z,zzonG.z,zzonB.z));
+  FsrEasuTapF(aC,aW,float2( 0.0, 2.0)-pp,dir,len2,lob,clp,float3(zzonR.w,zzonG.w,zzonB.w));
 
-  
   pix=min(max4,max(min4,aC*safeRcp(aW)));}
 
 float3 Easu(float2 uv,float2 inputSize,float2 outputSize) {

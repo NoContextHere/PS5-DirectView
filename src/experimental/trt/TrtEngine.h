@@ -81,13 +81,12 @@ public:
     // Loads a serialized engine. Throws TrtError with a clear message if the
     // file is missing, was built for another TensorRT/GPU, or does not fit in
     // GPU memory. `device` must be the CUDA device that matches the D3D11
-    // adapter (see D3D11CudaInterop::CudaDeviceForAdapter).
+    // adapter (see dvtrt::CudaDeviceForD3D11).
     TrtEngine(const std::filesystem::path& enginePath, int device);
     ~TrtEngine();
     TrtEngine(const TrtEngine&) = delete;
     TrtEngine& operator=(const TrtEngine&) = delete;
 
-    const std::vector<TensorInfo>& Tensors() const { return tensors_; }
     const TensorInfo* Find(const std::string& name) const;
     const TensorInfo& FirstInput() const;
     const TensorInfo& FirstOutput() const;
@@ -101,8 +100,6 @@ public:
     // Allocated by the wrapper and reused; callers may write/read it with their
     // own kernels on Stream().
     void* TensorBuffer(const std::string& name);
-    // Optional: bind an externally owned buffer instead (e.g. to chain stages).
-    void BindExternal(const std::string& name, void* devicePtr);
 
     // Queues inference on the stream. Does not wait.
     void Enqueue();
@@ -121,7 +118,7 @@ private:
     std::unique_ptr<Rt> rt_;
     CudaStream stream_;
     std::vector<TensorInfo> tensors_;
-    struct Binding { dvtrt::DeviceBuffer owned; void* external = nullptr; };
+    struct Binding { dvtrt::DeviceBuffer owned; };
     std::vector<Binding> bindings_;
     bool shapesDirty_ = true;
 };

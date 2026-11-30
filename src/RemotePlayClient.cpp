@@ -256,7 +256,6 @@ struct RemotePlayClient::Impl {
     std::mutex padMutex;
     ChiakiSession* activeSession = nullptr; // non-null only while connected
     PadState lastPad;
-    std::uint64_t padCount = 0;
     double submitSumUs = 0, submitMaxUs = 0;   // current 1 s window
     std::uint64_t submitSamples = 0;
     ULONGLONG windowStart = 0;
@@ -273,7 +272,6 @@ struct RemotePlayClient::Impl {
             status.state = s;
             status.message = std::move(message);
             status.error = error;
-            if (s != RpState::Connected) status.connectedSinceTick = 0;
         }
         Notify();
     }
@@ -671,13 +669,10 @@ struct RemotePlayClient::Impl {
             {
                 std::lock_guard lock(statusMutex);
                 status.rttMs = session->rtt_us / 1000.0;
-                status.mtu = session->mtu_in;
-                status.connectedSinceTick = GetTickCount64();
             }
             {
                 std::lock_guard lock(padMutex);
                 activeSession = session.get();
-                padCount = 0;
                 submitSumUs = submitMaxUs = publishedAvgUs = publishedMaxUs = 0;
                 submitSamples = 0;
                 windowStart = GetTickCount64();
@@ -689,10 +684,6 @@ struct RemotePlayClient::Impl {
             }
             SetState(RpState::Connected, L"Connected to " + Widen(p->name) + L" (input only).");
             {
-                {
-                    std::lock_guard lock(statusMutex);
-                    status.connectedSinceTick = GetTickCount64();
-                }
                 std::unique_lock lock(cmdMutex);
                 const bool alive = WaitFor(lock, std::chrono::hours(24 * 365),
                                            [&] { return evQuit || evLoginPin || !wantConnected; });
@@ -727,7 +718,6 @@ struct RemotePlayClient::Impl {
         {
             std::lock_guard lock(statusMutex);
             status.rttMs = 0;
-            status.mtu = 0;
         }
 
         if (userStop) {
@@ -851,9 +841,7 @@ void RemotePlayClient::Pair(const std::wstring& host, const std::wstring& accoun
     Impl& d = *impl_;
     {
         std::lock_guard lock(d.cmdMutex);
-        if (d.wantConnected) {
-            d.wantConnected = false; // pairing replaces the current connection
-        }
+        d.wantConnected = false; // pairing replaces the current connection
         d.queue.push_back({Impl::Cmd::Pair, host, account, pin});
     }
     d.cmdCv.notify_all();
@@ -926,7 +914,6 @@ void RemotePlayClient::SubmitPad(const PadState& pad) {
     chiaki_session_set_controller_state(d.activeSession, &s);
     QueryPerformanceCounter(&t1);
     const double us = QpcMicros(t0, t1);
-    ++d.padCount;
     d.submitSumUs += us;
     ++d.submitSamples;
     d.submitMaxUs = std::max(d.submitMaxUs, us);
@@ -949,7 +936,6 @@ RpStatus RemotePlayClient::Status() const {
     }
     {
         std::lock_guard lock(d.padMutex);
-        s.padsSubmitted = d.padCount;
         s.submitAvgUs = d.publishedAvgUs;
         s.submitMaxUs = d.publishedMaxUs;
     }

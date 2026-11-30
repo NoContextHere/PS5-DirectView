@@ -46,7 +46,6 @@ void BuildTensorRtEngine(const std::filesystem::path& onnx, const std::filesyste
                          int cudaDevice, const std::function<void(const std::string&)>& progress);
 
 // ONNX Runtime CUDA EP. Throws std::runtime_error when unavailable.
-bool OrtCudaAvailable();
 std::unique_ptr<Backend> CreateOrtCudaBackend(const std::filesystem::path& onnx,
                                               const ModelInfo& model, int cudaDevice);
 

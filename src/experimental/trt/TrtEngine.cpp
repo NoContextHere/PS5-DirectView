@@ -348,15 +348,11 @@ void TrtEngine::AllocateBuffers() {
         if (count < 0)
             throw TrtError("Tensor '" + t.name + "' still has a dynamic shape " + DimsToString(shape) +
                            "; call SetInputShape for every dynamic input first.");
-        void* ptr = bindings_[i].external;
-        if (!ptr) {
-            bindings_[i].owned.Ensure(static_cast<size_t>(count) * ElementSize(t.type), "Allocate TensorRT I/O buffer");
-            LOG_VERBOSE("trt", "Buffer '%s' %s %s = %.1f MB", t.name.c_str(), DataTypeName(t.type),
-                        DimsToString(shape).c_str(),
-                        static_cast<double>(count) * ElementSize(t.type) / (1 << 20));
-            ptr = bindings_[i].owned.Get();
-        }
-        if (!rt_->context->setTensorAddress(t.name.c_str(), ptr))
+        bindings_[i].owned.Ensure(static_cast<size_t>(count) * ElementSize(t.type), "Allocate TensorRT I/O buffer");
+        LOG_VERBOSE("trt", "Buffer '%s' %s %s = %.1f MB", t.name.c_str(), DataTypeName(t.type),
+                    DimsToString(shape).c_str(),
+                    static_cast<double>(count) * ElementSize(t.type) / (1 << 20));
+        if (!rt_->context->setTensorAddress(t.name.c_str(), bindings_[i].owned.Get()))
             throw TrtError("setTensorAddress failed for '" + t.name + "'. " + GlobalLogger().LastError());
     }
     shapesDirty_ = false;
@@ -365,18 +361,7 @@ void TrtEngine::AllocateBuffers() {
 void* TrtEngine::TensorBuffer(const std::string& name) {
     if (shapesDirty_) AllocateBuffers();
     for (size_t i = 0; i < tensors_.size(); ++i)
-        if (tensors_[i].name == name) return bindings_[i].external ? bindings_[i].external : bindings_[i].owned.Get();
-    throw TrtError("Engine has no tensor named '" + name + "'.");
-}
-
-void TrtEngine::BindExternal(const std::string& name, void* devicePtr) {
-    for (size_t i = 0; i < tensors_.size(); ++i) {
-        if (tensors_[i].name != name) continue;
-        bindings_[i].external = devicePtr;
-        bindings_[i].owned.Reset();
-        shapesDirty_ = true;
-        return;
-    }
+        if (tensors_[i].name == name) return bindings_[i].owned.Get();
     throw TrtError("Engine has no tensor named '" + name + "'.");
 }
 

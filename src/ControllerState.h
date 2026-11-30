@@ -26,7 +26,6 @@ struct PadState {
         const std::uint32_t bit = 1u << static_cast<unsigned>(b);
         buttons = down ? (buttons | bit) : (buttons & ~bit);
     }
-    bool IsNeutral() const { return *this == PadState{}; }
     bool operator==(const PadState&) const = default;
 };
 

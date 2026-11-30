@@ -78,20 +78,13 @@ constexpr InputCode W = 0x0D, A = 0x00, S = 0x01, D = 0x02;
 constexpr InputCode Q = 0x0C, E = 0x0E, R = 0x0F, F = 0x03, V = 0x09;
 constexpr InputCode Digit1 = 0x12, Digit2 = 0x13, Digit3 = 0x14, Digit4 = 0x15;
 constexpr InputCode LShift = 0x38;    // actually "shift" (no left/right distinction in older SDKs)
-constexpr InputCode RShift = 0x3C;
 constexpr InputCode LControl = 0x3B;
-constexpr InputCode RControl = 0x3E;
 constexpr InputCode LOption = 0x3A;   // Alt
-constexpr InputCode ROption = 0x3D;
 constexpr InputCode Space = 0x31;
 constexpr InputCode Return = 0x24;
 constexpr InputCode Delete = 0x33;    // Backspace on Mac keyboards
 constexpr InputCode Tab = 0x30;
-constexpr InputCode Escape = 0x35;
 constexpr InputCode Home = 0x73;
-constexpr InputCode End = 0x77;
-constexpr InputCode PageUp = 0x74, PageDown = 0x79;
-constexpr InputCode ForwardDelete = 0x75;
 constexpr InputCode Left = 0x7B, Right = 0x7C, Down = 0x7D, Up = 0x7E;
 }
 #endif

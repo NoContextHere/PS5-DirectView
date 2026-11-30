@@ -168,7 +168,6 @@ private:
 };
 } // namespace
 
-bool OrtCudaAvailable() { return true; }
 std::unique_ptr<Backend> CreateOrtCudaBackend(const std::filesystem::path& onnx, const ModelInfo& m, int device) {
     try {
         return std::make_unique<OrtCudaBackend>(onnx, m, device);
@@ -179,7 +178,6 @@ std::unique_ptr<Backend> CreateOrtCudaBackend(const std::filesystem::path& onnx,
 
 #else
 
-bool OrtCudaAvailable() { return false; }
 std::unique_ptr<Backend> CreateOrtCudaBackend(const std::filesystem::path&, const ModelInfo&, int) {
     throw std::runtime_error("This build has no ONNX Runtime CUDA backend. Rebuild with "
                              "-DONNXRUNTIME_ROOT=<onnxruntime-win-x64-gpu folder>, or use TensorRT.");

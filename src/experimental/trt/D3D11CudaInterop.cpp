@@ -72,7 +72,6 @@ MappedTextures::MappedTextures(std::vector<RegisteredTexture*> textures, cudaStr
             desc.res.array.array = array;
             cudaSurfaceObject_t surface = 0;
             CudaCheck(cudaCreateSurfaceObject(&surface, &desc), "cudaCreateSurfaceObject");
-            arrays_.push_back(array);
             surfaces_.push_back(surface);
         }
     } catch (...) {

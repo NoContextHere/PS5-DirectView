@@ -176,6 +176,7 @@ private:
     float Notice(float y, const std::wstring& text, UINT32 tint, wchar_t glyph);
     float StageCard(float y, const std::wstring& name, const StageStatus& st);
     float FileRow(float y, const std::wstring& label, const std::wstring& path, int index);
+    float FileCard(float y, const std::wstring& path, wchar_t icon, std::function<void()> clear);
 
     void DrawOverlays(const D2D1_RECT_F& video, const Settings& s, const UiInfo& info);
     void DrawNoSignal(const D2D1_SIZE_F& size, const UiInfo& info);
@@ -193,6 +194,11 @@ private:
     Microsoft::WRL::ComPtr<IDWriteTextFormat> title_, body_, bodyBold_, small_, caption_,
         big_, icon_, iconLarge_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> overlayBitmap_;
+
+    // Click/change callback that queues `command` for the app.
+    std::function<void()> Emit(UiCommand command, int index = 0) {
+        return [this, command, index] { events_.push_back({command, index}); };
+    }
 
     std::vector<Hit> hits_;
     std::vector<UiEvent> events_;

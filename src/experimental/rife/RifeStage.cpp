@@ -84,7 +84,6 @@ public:
             throw dvtrt::TrtError("RIFE needs an NVIDIA Turing (RTX 20 / GTX 16) or newer GPU; " + gpu.name +
                                   " is compute capability " + std::to_string(gpu.computeMajor) + "." +
                                   std::to_string(gpu.computeMinor) + ".");
-        gpuName_ = gpu.name;
 
         if (s.enginePath.empty())
             throw dvtrt::TrtError("Choose the RIFE v4.26 .onnx file made by tools/rife/export_onnx.py "
@@ -479,7 +478,6 @@ private:
     ID3D11Device* device_;
     RifeSettings settings_;
     int cudaDevice_ = 0;
-    std::string gpuName_;
     std::wstring modelPath_;
     std::filesystem::path enginePath_;
     rife::ModelInfo model_;

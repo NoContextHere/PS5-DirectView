@@ -1,6 +1,6 @@
 #pragma once
 // Small CUDA helpers shared by the experimental neural stages (NIRE, RIFE).
-// Only compiled when DIRECTVIEW_ENABLE_TENSORRT is ON.
+// Only compiled when DIRECTVIEW_ENABLE_NIRE or DIRECTVIEW_ENABLE_RIFE is ON.
 
 #include <cuda_runtime_api.h>
 
