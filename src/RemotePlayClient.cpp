@@ -1,4 +1,5 @@
 #include "RemotePlayClient.h"
+#include "Log.h"
 
 #ifdef _WIN32
 #include "SecureStore.h"
@@ -311,11 +312,12 @@ struct RemotePlayClient::Impl {
     }
 
     static void LogCb(ChiakiLogLevel level, const char* msg, void*) {
-        std::string line = "[chiaki] ";
-        line += level == CHIAKI_LOG_ERROR ? "E " : level == CHIAKI_LOG_WARNING ? "W " : "I ";
-        line += msg;
-        line += "\n";
-        OutputDebugStringA(line.c_str());
+        // Into the DirectView log: errors/warnings always, the rest verbose.
+        const dvlog::Level to = level == CHIAKI_LOG_ERROR ? dvlog::Level::Error
+                              : level == CHIAKI_LOG_WARNING ? dvlog::Level::Warn
+                              : level == CHIAKI_LOG_INFO ? dvlog::Level::Info
+                              : dvlog::Level::Verbose;
+        DV_LOG(to, "ps5", "%s", msg);
     }
 
     // ---------------------------------------------------------------- discovery

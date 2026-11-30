@@ -4,16 +4,29 @@
 
 #include <cuda_runtime_api.h>
 
+#include "Log.h"
+
+#include <atomic>
 #include <stdexcept>
 #include <string>
 
 namespace dvtrt {
 
+// Every TrtError lands in the DirectView log (some are caught and handled,
+// e.g. "engine too big, switch to tiling", hence a warning). Rate-limited so a
+// per-frame failure can't flood the log.
+inline void LogTrtError(const std::string& message, bool outOfMemory) {
+    static std::atomic<unsigned> count{0};
+    const unsigned n = ++count;
+    if (n <= 50 || n % 100 == 0)
+        LOG_WARN("trt", "TrtError #%u%s: %s", n, outOfMemory ? " (GPU out of memory)" : "", message.c_str());
+}
+
 // Thrown for any CUDA/TensorRT failure. what() is meant to be shown to the user.
 class TrtError : public std::runtime_error {
 public:
     explicit TrtError(const std::string& message, bool outOfMemory = false)
-        : std::runtime_error(message), outOfMemory_(outOfMemory) {}
+        : std::runtime_error(message), outOfMemory_(outOfMemory) { LogTrtError(message, outOfMemory); }
     bool OutOfMemory() const { return outOfMemory_; }
 private:
     bool outOfMemory_ = false;

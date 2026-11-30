@@ -40,5 +40,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: PS5DirectView-windows-x64
-          path: build/Release/PS5DirectView.exe
+          path: |
+            build/Release/PS5DirectView.exe
+            build/Release/PS5DirectView.pdb
           if-no-files-found: error

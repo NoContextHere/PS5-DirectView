@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "Log.h"
 
 #ifdef _WIN32
 #include <d3d11_4.h>
@@ -19,7 +20,31 @@ void Check(HRESULT result, const char* where) {
         char msg[128]{};
         sprintf_s(msg, "%s failed (HRESULT 0x%08lX)", where,
                   static_cast<unsigned long>(result));
+        LOG_ERROR("render", "%s", msg);
         throw std::runtime_error(msg);
+    }
+}
+
+double QpcMs(LONGLONG from, LONGLONG to) {
+    static const double freq = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return static_cast<double>(f.QuadPart); }();
+    return static_cast<double>(to - from) * 1000.0 / freq;
+}
+
+LONGLONG Qpc() {
+    LARGE_INTEGER t{};
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+
+const char* DeviceRemovedText(HRESULT hr) {
+    switch (static_cast<unsigned long>(hr)) {
+        case 0x887A0006: return "DXGI_ERROR_DEVICE_HUNG (GPU took too long: TDR)";
+        case 0x887A0005: return "DXGI_ERROR_DEVICE_REMOVED (driver crash/update or GPU unplugged)";
+        case 0x887A0007: return "DXGI_ERROR_DEVICE_RESET (bad command from the app)";
+        case 0x887A0020: return "DXGI_ERROR_DRIVER_INTERNAL_ERROR";
+        case 0x887A002B: return "DXGI_ERROR_ACCESS_LOST";
+        case 0x8007000E: return "E_OUTOFMEMORY (out of video memory)";
+        default: return "see HRESULT";
     }
 }
 
@@ -491,6 +516,14 @@ void D3DRenderer::Initialize(HWND window) {
             D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels),
             D3D11_SDK_VERSION, &device_, &actual, &context_);
     Check(created, "D3D11CreateDevice");
+    {
+        DXGI_ADAPTER_DESC1 ad{};
+        if (adapter) adapter->GetDesc1(&ad);
+        LOG_INFO("render", "D3D11 device on %s (feature level %X_%X, %s)",
+                 adapter ? dvlog::Utf8(ad.Description).c_str() : "default hardware adapter",
+                 (static_cast<unsigned>(actual) >> 12) & 0xF, (static_cast<unsigned>(actual) >> 8) & 0xF,
+                 adapter ? "adapter driving the window's monitor" : "no adapter matched the monitor");
+    }
 
     // The capture thread's decoder and this thread's renderer share the
     // immediate context; serialize access to it.
@@ -507,6 +540,8 @@ void D3DRenderer::Initialize(HWND window) {
                 sizeof(supportsTearing))))
             allowTearing_ = supportsTearing == TRUE;
     }
+    LOG_INFO("render", "Tearing (VSync-off presents): %s. Media Foundation GPU decode device: %s",
+             allowTearing_ ? "supported" : "NOT supported", deviceManager_ ? "ready" : "unavailable (CPU decode only)");
 
     // Avoid queueing frames ahead of display, and ask the GPU scheduler to
     // favour this process (ignored without privilege; harmless).
@@ -531,6 +566,7 @@ void D3DRenderer::Initialize(HWND window) {
                                           nullptr, nullptr, &swapChain_),
           "CreateSwapChainForHwnd");
     factory->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER);
+    LOG_INFO("render", "Swap chain %ux%u, 2 buffers, flip-discard, max frame latency 1", clientWidth_, clientHeight_);
 
     // Direct2D on the same device: UI is composited into the back buffer by
     // the GPU in the same Present, so no extra windows or DWM layers.
@@ -960,12 +996,34 @@ void D3DRenderer::Present() {
     // DXGI tearing, if available, avoids waiting for the next display refresh.
     const UINT syncInterval = vsync_ ? 1 : 0;
     const UINT flags = (!vsync_ && allowTearing_) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-    Check(swapChain_->Present(syncInterval, flags), "Present");
+    const LONGLONG before = Qpc();
+    const HRESULT presented = swapChain_->Present(syncInterval, flags);
+    const double ms = QpcMs(before, Qpc());
+    timings_.presentMs += ms;
+    ++timings_.presents;
+    if (ms > timings_.maxPresentMs) timings_.maxPresentMs = ms;
+    if (FAILED(presented)) {
+        const HRESULT reason = device_ ? device_->GetDeviceRemovedReason() : S_OK;
+        LOG_ERROR("render", "Present failed 0x%08lX (%s). Device removed reason 0x%08lX (%s).",
+                  static_cast<unsigned long>(presented), DeviceRemovedText(presented),
+                  static_cast<unsigned long>(reason), DeviceRemovedText(reason));
+    }
+    Check(presented, "Present");
 }
 
 void D3DRenderer::Render(const VideoFrame& frame) {
     const FrameFormat& f = frame.format;
     if (!swapChain_ || !frame.buffer || !f.width || !f.height) return;
+    const LONGLONG t0 = Qpc();
+    ++timings_.frames;
+    struct TotalScope {
+        Timings& t; LONGLONG start;
+        ~TotalScope() {
+            const double ms = QpcMs(start, Qpc());
+            t.totalMs += ms;
+            if (ms > t.maxTotalMs) t.maxTotalMs = ms;
+        }
+    } totalScope{timings_, t0};
     EnsureTextures(f);
     // The shader interpolator only runs when no experimental stage is active.
     const bool builtinInterpolation = frameGeneration_ && !upscaleStage_ && !frameGenStage_;
@@ -986,13 +1044,22 @@ void D3DRenderer::Render(const VideoFrame& frame) {
     UpdateParams(f);
     if (CopyGpuFrame(frame)) {
         // Hardware-decoded: frame never touched system memory.
+        ++timings_.gpuCopies;
         Convert(gpuView0_.Get(), gpuView1_.Get());
     } else {
         texturePixel_ = f.pixel;
-        if (!Upload(frame)) { cadence_.Reset(); return; }
+        ++timings_.uploads;
+        if (!Upload(frame)) {
+            LOG_VERBOSE("render", "Frame %llu upload failed (buffer lock/size), skipped",
+                        static_cast<unsigned long long>(frame.sequence));
+            cadence_.Reset();
+            return;
+        }
         Convert(plane0View_.Get(), plane1View_.Get());
     }
     if (step == FrameGenerationCadence::Step::Midpoint) GenerateMidpoint();
+    const LONGLONG t1 = Qpc();
+    timings_.convertMs += QpcMs(t0, t1);
 
     StageFrame current{rgbTexture_.Get(), rgbView_.Get(), textureWidth_, textureHeight_,
                        frame.sequence, frame.receiveTime};
@@ -1004,10 +1071,14 @@ void D3DRenderer::Render(const VideoFrame& frame) {
             current = out;
         }
     }
-    if (frameGenStage_ &&
-        frameGenStage_->OnFrame(context_.Get(), current,
-                                [this](const StageFrame& f) { PresentFrame(f); }))
-        return; // the stage presented (or scheduled) the real frame itself
+    const LONGLONG t2 = Qpc();
+    timings_.upscaleMs += QpcMs(t1, t2);
+    if (frameGenStage_) {
+        const bool handled = frameGenStage_->OnFrame(context_.Get(), current,
+                                                     [this](const StageFrame& f) { PresentFrame(f); });
+        timings_.frameGenMs += QpcMs(t2, Qpc()); // includes any presents the stage made
+        if (handled) return; // the stage presented (or scheduled) the real frame itself
+    }
     Present();
 }
 
@@ -1025,12 +1096,14 @@ void D3DRenderer::PresentFrame(const StageFrame& frame) {
 }
 
 void D3DRenderer::SetUpscaleStage(std::unique_ptr<IUpscaleStage> stage) {
+    LOG_INFO("render", "Upscale stage %s", stage ? "attached (NIRE)" : upscaleStage_ ? "detached" : "none");
     stageOutput_ = {};
     upscaleStage_ = std::move(stage);
     cadence_.Reset(); showMidpoint_ = false;
 }
 
 void D3DRenderer::SetFrameGenStage(std::unique_ptr<IFrameGenStage> stage) {
+    LOG_INFO("render", "Frame generation stage %s", stage ? "attached (RIFE)" : frameGenStage_ ? "detached" : "none");
     frameGenStage_ = std::move(stage);
     cadence_.Reset(); showMidpoint_ = false;
 }

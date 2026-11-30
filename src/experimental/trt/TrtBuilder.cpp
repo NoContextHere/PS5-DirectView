@@ -4,6 +4,7 @@
 #include <NvInferVersion.h>
 #include <NvOnnxParser.h>
 
+#include <chrono>
 #include <fstream>
 #include <iterator>
 
@@ -31,8 +32,21 @@ void WriteAll(const std::filesystem::path& path, const void* data, size_t size) 
 } // namespace
 
 void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const std::string&)>& progress) {
-    auto say = [&](const std::string& s) { if (progress) progress(s); };
+    const auto started = std::chrono::steady_clock::now();
+    auto elapsed = [&] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    };
+    auto say = [&](const std::string& s) {
+        LOG_INFO("trtbuild", "[%.1f s] %s", elapsed(), s.c_str());
+        if (progress) progress(s);
+    };
+    LOG_INFO("trtbuild", "Engine build requested: %s -> %s (workspace %zu MB, opt level %d)",
+             o.onnx.string().c_str(), o.engine.string().c_str(), o.workspaceBytes >> 20, o.optimizationLevel);
+    for (const auto& p : o.profiles)
+        LOG_INFO("trtbuild", "  profile '%s' min %s opt %s max %s", p.input.c_str(), DimsToString(p.min).c_str(),
+                 DimsToString(p.opt).c_str(), DimsToString(p.max).c_str());
     CudaCheck(cudaSetDevice(o.device), "cudaSetDevice");
+    LogRuntimeOnce(o.device);
     const GpuInfo gpu = QueryGpu(o.device);
     if (!std::filesystem::exists(o.onnx)) throw TrtError("ONNX model not found: " + o.onnx.string());
 
@@ -58,7 +72,13 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
     for (int i = 0; i < network->getNbInputs(); ++i) {
         const auto d = network->getInput(i)->getDimensions();
         for (int k = 0; k < d.nbDims; ++k) dynamic |= d.d[k] < 0;
+        LOG_INFO("trtbuild", "  ONNX input '%s' %s %s", network->getInput(i)->getName(),
+                 DataTypeName(network->getInput(i)->getType()), DimsToString(d).c_str());
     }
+    for (int i = 0; i < network->getNbOutputs(); ++i)
+        LOG_INFO("trtbuild", "  ONNX output '%s' %s %s", network->getOutput(i)->getName(),
+                 DataTypeName(network->getOutput(i)->getType()),
+                 DimsToString(network->getOutput(i)->getDimensions()).c_str());
     if (dynamic) {
         if (o.profiles.empty())
             throw TrtError("The ONNX model has dynamic input sizes; pass a shape profile (min/opt/max).");
@@ -76,6 +96,8 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
     // The timing cache makes rebuilds on the same GPU take seconds instead of minutes.
     const auto cachePath = o.timingCache.empty() ? std::filesystem::path(o.engine).concat(".timing.cache") : o.timingCache;
     const std::vector<char> cacheBlob = ReadAll(cachePath);
+    LOG_INFO("trtbuild", "Timing cache %s: %s", cachePath.string().c_str(),
+             cacheBlob.empty() ? "none yet (first build is the slow one)" : "found, rebuild should be quick");
     std::unique_ptr<nvinfer1::ITimingCache> cache(config->createTimingCache(cacheBlob.data(), cacheBlob.size()));
     if (cache) config->setTimingCache(*cache, /*ignoreMismatch=*/false);
 
@@ -87,6 +109,7 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
         throw TrtError("TensorRT engine build failed. " + why, oom);
     }
 
+    LOG_INFO("trtbuild", "Build finished in %.1f s, engine %zu MB", elapsed(), plan->size() >> 20);
     WriteAll(o.engine, plan->data(), plan->size());
     if (const auto* updated = config->getTimingCache()) {
         std::unique_ptr<nvinfer1::IHostMemory> blob(updated->serialize());

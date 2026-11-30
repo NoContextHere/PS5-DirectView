@@ -194,6 +194,7 @@ After that it's just Connect (or "connect when DirectView starts") and F8.
 | F6 / F7 | FSR 1 upscaling / 30-in-60 shader interpolation |
 | F5 | rescan capture devices |
 | Ctrl+O | play a test video instead of the capture card |
+| F9 / Ctrl+F9 | open the log folder / verbose logging on-off |
 
 Default controller mapping:
 
@@ -232,6 +233,9 @@ src/main.cpp            window, main loop, wiring, Experimental tab lifecycle
 src/Capture.*           Media Foundation capture thread + single-frame mailbox
 src/Renderer.*          D3D11 / DXGI flip model, GPU colour conversion, Direct2D overlay
 src/Ui.*                overlay UI and settings panel (incl. the Experimental tab)
+src/Log.*               buffered session log (ring buffer + writer thread)
+src/CrashHandler.*      minidumps, crash/hang reports, watchdog
+src/Diagnostics.*       startup environment report, VRAM / RAM probes
 src/experimental/       stage interfaces, NIRE and RIFE stages, shared TensorRT runtime
 src/Audio.*             WASAPI passthrough
 src/InputManager.*      input thread: Raw Input, capture/release, key bindings
@@ -246,6 +250,14 @@ third_party/            chiaki-ng protocol core, mbedtls, nanopb, jerasure, FSR 
 
 CI builds the Release exe and runs the tests on every push and pull request
 (`.github/workflows/build-windows.yml`); the NIRE Python tools have their own workflow.
+
+## Logs and crash reports
+
+Every session is logged to `%LOCALAPPDATA%\PS5DirectView\logs\` (F9 opens it): GPU, driver, CUDA/TensorRT
+versions, what the capture card really delivers, NIRE/RIFE engine builds and state changes, per-stage timings,
+dropped frames and VRAM every 5 seconds. If DirectView crashes or freezes it writes a minidump and a readable
+report to `%LOCALAPPDATA%\PS5DirectView\crashes\` and tells you where. Details in
+[docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
 
 ## Known limits
 

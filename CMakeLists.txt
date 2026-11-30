@@ -59,6 +59,12 @@ set(PS5DV_SHARED_SRC
   src/RemotePlayClient.h
   src/SecureStore.cpp
   src/SecureStore.h
+  src/Log.cpp
+  src/Log.h
+  src/CrashHandler.cpp
+  src/CrashHandler.h
+  src/Diagnostics.cpp
+  src/Diagnostics.h
   src/experimental/ExperimentalStage.h
   src/experimental/nire/NireSettings.h
   src/experimental/rife/RifeSettings.h
@@ -91,13 +97,21 @@ if(PS5DV_WIN)
   add_executable(PS5DirectView WIN32 ${PS5DV_SHARED_SRC} ${PS5DV_EXPERIMENTAL_SRC})
   target_include_directories(PS5DirectView PRIVATE src)
   target_compile_definitions(PS5DirectView PRIVATE
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00
+    PS5DV_VERSION="${PROJECT_VERSION}"
+    $<$<BOOL:${DIRECTVIEW_ENABLE_NIRE}>:DIRECTVIEW_NIRE_BUILT>
+    $<$<BOOL:${DIRECTVIEW_ENABLE_RIFE}>:DIRECTVIEW_RIFE_BUILT>)
   target_compile_options(PS5DirectView PRIVATE /W4 /EHsc /utf-8 /permissive-)
+  # Release builds also write PS5DirectView.pdb so crash reports and dumps
+  # show function names and line numbers. /OPT:REF,ICF keep the exe exactly
+  # as optimised as before; the .pdb is a separate file.
+  target_compile_options(PS5DirectView PRIVATE $<$<CONFIG:Release>:/Zi>)
+  target_link_options(PS5DirectView PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
   target_link_libraries(PS5DirectView PRIVATE
     chiaki_core
     mfplat mfreadwrite mf mfuuid
     d3d11 dxgi d3dcompiler d2d1 dwrite windowscodecs dwmapi
-    ole32 oleaut32 user32 gdi32 comdlg32 advapi32 avrt shell32 cfgmgr32 crypt32 winmm
+    ole32 oleaut32 user32 gdi32 comdlg32 advapi32 avrt shell32 cfgmgr32 crypt32 winmm version
     ${PS5DV_EXPERIMENTAL_LIBS}
   )
   set_target_properties(PS5DirectView PROPERTIES
@@ -202,6 +216,7 @@ if(PS5DV_WIN)
   add_executable(RemotePlayProbe EXCLUDE_FROM_ALL
     tests/RemotePlayProbe.cpp
     src/RemotePlayClient.cpp
+    src/Log.cpp
     src/SecureStore.cpp
     src/ControllerState.cpp
   )
@@ -210,7 +225,7 @@ if(PS5DV_WIN)
   target_compile_definitions(RemotePlayProbe PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
   target_compile_options(RemotePlayProbe PRIVATE /W4 /EHsc /utf-8 /permissive-)
-  target_link_libraries(RemotePlayProbe PRIVATE chiaki_core crypt32 advapi32 user32)
+  target_link_libraries(RemotePlayProbe PRIVATE chiaki_core crypt32 advapi32 user32 shell32 ole32)
 endif()
 
 add_executable(ExperimentalTests EXCLUDE_FROM_ALL tests/ExperimentalTests.cpp)
@@ -240,7 +255,7 @@ target_compile_features(FrameGenerationTests PRIVATE cxx_std_20)
 
 if(PS5DV_WIN)
   add_executable(RendererFrameGenerationTests EXCLUDE_FROM_ALL
-    tests/RendererFrameGenerationTests.cpp src/Renderer.cpp)
+    tests/RendererFrameGenerationTests.cpp src/Renderer.cpp src/Log.cpp)
   target_include_directories(RendererFrameGenerationTests PRIVATE src)
   target_compile_features(RendererFrameGenerationTests PRIVATE cxx_std_20)
   target_compile_definitions(RendererFrameGenerationTests PRIVATE
@@ -248,5 +263,5 @@ if(PS5DV_WIN)
   target_compile_options(RendererFrameGenerationTests PRIVATE /EHsc /utf-8)
   target_link_libraries(RendererFrameGenerationTests PRIVATE
     mfplat mfreadwrite mf mfuuid d3d11 dxgi d3dcompiler d2d1 dwrite
-    windowscodecs ole32 user32 gdi32)
+    windowscodecs ole32 user32 gdi32 shell32)
 endif()
