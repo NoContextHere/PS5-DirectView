@@ -59,10 +59,37 @@ set(PS5DV_SHARED_SRC
   src/RemotePlayClient.h
   src/SecureStore.cpp
   src/SecureStore.h
+  src/experimental/ExperimentalStage.h
+  src/experimental/nire/NireSettings.h
+  src/experimental/rife/RifeSettings.h
 )
 
+# Experimental GPU stages (Windows + NVIDIA only). Both default OFF; the
+# stubs keep the Experimental tab working and report "not in this build".
+# A backend provides src/experimental/<name>/<name>.cmake, which appends its
+# sources/libraries to PS5DV_EXPERIMENTAL_SRC / PS5DV_EXPERIMENTAL_LIBS.
+option(DIRECTVIEW_ENABLE_NIRE "Build the NIRE neural upscaler (CUDA + TensorRT)" OFF)
+option(DIRECTVIEW_ENABLE_RIFE "Build RIFE frame generation (CUDA + TensorRT)" OFF)
+set(PS5DV_EXPERIMENTAL_SRC "")
+set(PS5DV_EXPERIMENTAL_LIBS "")
 if(PS5DV_WIN)
-  add_executable(PS5DirectView WIN32 ${PS5DV_SHARED_SRC})
+  list(APPEND PS5DV_EXPERIMENTAL_SRC
+    src/experimental/nire/NireStage.h src/experimental/rife/RifeStage.h)
+  if(DIRECTVIEW_ENABLE_NIRE)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/src/experimental/nire/nire.cmake)
+  else()
+    list(APPEND PS5DV_EXPERIMENTAL_SRC src/experimental/nire/NireStub.cpp)
+  endif()
+  if(DIRECTVIEW_ENABLE_RIFE)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/src/experimental/rife/rife.cmake)
+  else()
+    list(APPEND PS5DV_EXPERIMENTAL_SRC src/experimental/rife/RifeStub.cpp)
+  endif()
+endif()
+
+if(PS5DV_WIN)
+  add_executable(PS5DirectView WIN32 ${PS5DV_SHARED_SRC} ${PS5DV_EXPERIMENTAL_SRC})
+  target_include_directories(PS5DirectView PRIVATE src)
   target_compile_definitions(PS5DirectView PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
   target_compile_options(PS5DirectView PRIVATE /W4 /EHsc /utf-8 /permissive-)
@@ -71,6 +98,7 @@ if(PS5DV_WIN)
     mfplat mfreadwrite mf mfuuid
     d3d11 dxgi d3dcompiler d2d1 dwrite windowscodecs dwmapi
     ole32 oleaut32 user32 gdi32 comdlg32 advapi32 avrt shell32 cfgmgr32 crypt32 winmm
+    ${PS5DV_EXPERIMENTAL_LIBS}
   )
   set_target_properties(PS5DirectView PROPERTIES
     OUTPUT_NAME "PS5DirectView"
@@ -184,6 +212,10 @@ if(PS5DV_WIN)
   target_compile_options(RemotePlayProbe PRIVATE /W4 /EHsc /utf-8 /permissive-)
   target_link_libraries(RemotePlayProbe PRIVATE chiaki_core crypt32 advapi32 user32)
 endif()
+
+add_executable(ExperimentalTests EXCLUDE_FROM_ALL tests/ExperimentalTests.cpp)
+target_include_directories(ExperimentalTests PRIVATE src)
+target_compile_features(ExperimentalTests PRIVATE cxx_std_20)
 
 add_executable(FrameGenerationTests EXCLUDE_FROM_ALL tests/FrameGenerationTests.cpp)
 target_include_directories(FrameGenerationTests PRIVATE src)

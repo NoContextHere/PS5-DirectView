@@ -4,6 +4,8 @@
 #include "InputManager.h"
 #include "InputSettings.h"
 #include "RemotePlayClient.h"
+#include "experimental/nire/NireSettings.h"
+#include "experimental/rife/RifeSettings.h"
 
 #include <functional>
 #include <memory>
@@ -44,6 +46,9 @@ struct Settings {
     int overlayOpacity = 100;
     bool alwaysOnTop = false;
     InputSettings input;
+    // Experimental tab.
+    NireSettings nire;
+    RifeSettings rife;
 };
 
 struct UiInfo {
@@ -65,6 +70,11 @@ struct UiInfo {
     InputStats inputStats;
     PadState pad;
     bool inputCaptured = false;
+    // Once-a-second history for the overlay sparklines (oldest first).
+    std::vector<float> latencyHistory, fpsHistory;
+    unsigned videoWidth = 0, videoHeight = 0;
+    // Experimental stages.
+    StageStatus nire, rife;
 };
 
 enum class UiCommand {
@@ -72,6 +82,8 @@ enum class UiCommand {
     PictureChanged, AudioToggled, AudioOutputChanged, VolumeChanged,
     ChooseOverlayImage, ClearOverlayImage, AlwaysOnTopChanged, OverlaysChanged,
     RpConnect, RpDisconnect, RpDiscover, RpPair, RpForget, InputChanged, CaptureInput,
+    // Experimental tab. index: 0 = NIRE, 1 = RIFE.
+    ExperimentalChanged, ChooseEngineFile, ClearEngineFile,
 };
 
 struct PairForm {
@@ -100,6 +112,7 @@ public:
     bool SettingsOpen() const { return settingsOpen_; }
     void ToggleSettings() { settingsOpen_ = !settingsOpen_; Activity(); }
     void OpenController() { settingsOpen_ = true; tab_ = 1; Activity(); }
+    void OpenExperimental() { settingsOpen_ = true; tab_ = 2; Activity(); }
     void CloseSettings() { settingsOpen_ = false; focusedField_ = -1; listenAction_ = -1; }
     bool RightDown(float x, float y);
 
@@ -158,6 +171,11 @@ private:
                     const wchar_t* placeholder);
     float Paragraph(float y, const std::wstring& text, UINT32 rgb, float height);
     void StickView(const D2D1_RECT_F& r, float x, float y, const wchar_t* label);
+    float Pill(float right, float top, const std::wstring& text, UINT32 dot);
+    void Sparkline(const D2D1_RECT_F& r, const std::vector<float>& values, UINT32 rgb);
+    float Notice(float y, const std::wstring& text, UINT32 tint, wchar_t glyph);
+    float StageCard(float y, const std::wstring& name, const StageStatus& st);
+    float FileRow(float y, const std::wstring& label, const std::wstring& path, int index);
 
     void DrawOverlays(const D2D1_RECT_F& video, const Settings& s, const UiInfo& info);
     void DrawNoSignal(const D2D1_SIZE_F& size, const UiInfo& info);
@@ -166,6 +184,7 @@ private:
     void DrawSettings(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info);
     float DrawVideoTab(float y, Settings& s, const UiInfo& info);
     float DrawControllerTab(float y, Settings& s, const UiInfo& info);
+    float DrawExperimentalTab(float y, Settings& s, const UiInfo& info);
     void DrawCaptureToast(const D2D1_SIZE_F& size, const UiInfo& info);
 
     ID2D1DeviceContext* ctx_ = nullptr;
@@ -190,6 +209,7 @@ private:
     int focusedField_ = -1;
     int listenAction_ = -1, listenSlot_ = 0;
     bool showPairForm_ = false;
+    int flowChoice_ = 0; // Experimental tab: RIFE flow scale segment
     PairForm pair_;
     bool wasCaptured_ = false;
     ULONGLONG capturedTick_ = 0;

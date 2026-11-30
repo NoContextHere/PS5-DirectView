@@ -2,6 +2,7 @@
 
 #include "Capture.h"
 #include "FrameGeneration.h"
+#include "experimental/ExperimentalStage.h"
 
 #include <functional>
 #include <memory>
@@ -43,8 +44,22 @@ public:
     void SetSharpness(float amount) { sharpness_ = amount; paramsDirty_ = true; }
     float Sharpness() const { return sharpness_; }
 
+    // Experimental stages (src/experimental). Null = off, which is the
+    // default and leaves the classic pipeline byte-for-byte unchanged. While
+    // either stage is set, the built-in 30-in-60 interpolation is bypassed.
+    ID3D11Device* Device() const { return device_.Get(); }
+    void SetUpscaleStage(std::unique_ptr<IUpscaleStage> stage);
+    IUpscaleStage* UpscaleStage() const { return upscaleStage_.get(); }
+    void SetFrameGenStage(std::unique_ptr<IFrameGenStage> stage);
+    IFrameGenStage* FrameGenStage() const { return frameGenStage_.get(); }
+    // Frame-generation pacing hook for the main loop's wait (null = none).
+    HANDLE PacingTimer() const { return frameGenStage_ ? frameGenStage_->PacingTimer() : nullptr; }
+    void OnPacingTimer();
+
 private:
     friend struct D3DRendererTestAccess;
+    void PresentFrame(const StageFrame& frame);
+    ID3D11ShaderResourceView* CurrentView() const;
     void CreateRenderTarget();
     void EnsureTextures(const FrameFormat& format);
     bool Upload(const VideoFrame& frame);
@@ -110,6 +125,12 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Texture2D> rgbTexture_;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rgbTarget_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> rgbView_;
+
+    // Declared last so they are destroyed first, while the device is alive.
+    std::unique_ptr<IUpscaleStage> upscaleStage_;
+    std::unique_ptr<IFrameGenStage> frameGenStage_;
+    StageFrame stageOutput_{}; // last upscaled frame, presented instead of rgbView_
+    ID3D11ShaderResourceView* presentOverride_ = nullptr;
 };
 
 #else

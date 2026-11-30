@@ -47,6 +47,8 @@ constexpr wchar_t kIconClose = 0xE8BB;
 constexpr wchar_t kIconStats = 0xE9D9;
 constexpr wchar_t kIconPicture = 0xE8B9;
 constexpr wchar_t kIconDelete = 0xE74D;
+constexpr wchar_t kIconCheck = 0xE73E;
+constexpr wchar_t kIconDot = 0xE91F;
 
 D2D1_RECT_F Rect(float l, float t, float r, float b) { return D2D1::RectF(l, t, r, b); }
 UINT32 RpColor(const RpStatus& rp);
@@ -190,8 +192,11 @@ void Ui::Button(const D2D1_RECT_F& r, const std::wstring& label, wchar_t glyph,
 }
 
 float Ui::SectionTitle(float y, const std::wstring& title) {
-    Text(title, Rect(panelX_ + kPad, y, panelX_ + kPanelWidth - kPad, y + 28), caption_.Get(),
+    const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
+    Text(title, Rect(left, y, right, y + 28), caption_.Get(),
          kFaint, 1.0f, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_FAR);
+    const float x = std::min(right, left + Measure(title, caption_.Get()) + 10);
+    Fill(Rect(x, y + 21, right, y + 22), kBorder);
     return y + 36;
 }
 
@@ -298,7 +303,7 @@ float Ui::RadioRow(float y, const std::wstring& label, bool selected,
 
 void Ui::DrawOverlays(const D2D1_RECT_F& video, const Settings& s, const UiInfo& info) {
     alpha_ = 1.0f;
-    const float vw = video.right - video.left, vh = video.bottom - video.top;
+    const float vw = video.right - video.left;
 
     // Image overlay (stream frame, watermark, map...).
     if (overlayBitmap_ && !s.overlayImage.empty()) {
@@ -348,28 +353,70 @@ void Ui::DrawOverlays(const D2D1_RECT_F& video, const Settings& s, const UiInfo&
         lines(2.0f, color, 1.0f);
     }
 
-    // Performance HUD.
+    // Performance HUD: one compact card, numbers first, then where the
+    // latency goes and how it moved over the last minute.
     if (s.hud && info.hasVideo) {
         const float top = video.top + 12 + (fade_ > 0.01f ? kTopBar * fade_ : 0);
-        const D2D1_RECT_F box = Rect(video.left + 12, top, video.left + 236, top + 74);
-        Fill(box, 0x000000, 0.62f, 10);
-        wchar_t line[128];
-        swprintf_s(line, L"%.0f FPS", info.fps);
-        Text(line, Rect(box.left + 12, box.top + 8, box.right - 12, box.top + 28), bodyBold_.Get(),
-             info.fps >= 55 ? kGood : info.fps >= 25 ? kWarn : kBad);
+        const float left = video.left + 12, right = video.left + 272;
+        const bool nireRow = s.nire.showTimings && info.nire.state == StageState::Running;
+        const bool rifeRow = s.rife.showTimings && info.rife.state == StageState::Running;
+        const float height = 150 + (nireRow ? 20 : 0) + (rifeRow ? 20 : 0);
+        const D2D1_RECT_F box = Rect(left, top, right, top + height);
+        Fill(box, 0x000000, 0.66f, 12);
+        wchar_t line[160];
+
+        // Headline: FPS and total latency side by side.
+        swprintf_s(line, L"%.0f", info.fps);
+        const UINT32 fpsColor = info.fps >= 55 ? kGood : info.fps >= 25 ? kWarn : kBad;
+        Text(line, Rect(left + 12, top + 8, left + 80, top + 38), big_.Get(), fpsColor);
+        Text(L"FPS", Rect(left + 12, top + 36, left + 80, top + 50), caption_.Get(), kFaint);
+        const double total = info.usbMs + info.appMs;
+        swprintf_s(line, L"%.1f ms", total);
+        Text(line, Rect(left + 96, top + 8, right - 12, top + 38), big_.Get(), kText);
+        Text(L"LATENCY", Rect(left + 96, top + 36, right - 12, top + 50), caption_.Get(), kFaint);
+        if (info.videoWidth) {
+            swprintf_s(line, L"%u\x00D7%u", info.videoWidth, info.videoHeight);
+            Text(line, Rect(left + 96, top + 36, right - 12, top + 50), caption_.Get(), kFaint,
+                 1.0f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+
+        // Where the delay goes: capture card vs. this app, on one bar.
+        const D2D1_RECT_F bar = Rect(left + 12, top + 58, right - 12, top + 64);
+        Fill(bar, 0x3A414D, 1.0f, 3);
+        const double scale = std::max(40.0, total * 1.25);
+        const float bw = bar.right - bar.left;
+        const float usbW = static_cast<float>(std::clamp(info.usbMs / scale, 0.0, 1.0)) * bw;
+        const float appW = std::max(2.0f, static_cast<float>(std::clamp(info.appMs / scale, 0.0, 1.0)) * bw);
+        if (usbW > 0) Fill(Rect(bar.left, bar.top, bar.left + usbW, bar.bottom), kAccent, 1.0f, 3);
+        Fill(Rect(bar.left + usbW, bar.top, std::min(bar.right, bar.left + usbW + appW), bar.bottom),
+             kGood, 1.0f, 3);
         if (info.usbMs > 0)
-            swprintf_s(line, L"Latency %.1f ms  (USB %.1f + app %.2f)",
-                       info.usbMs + info.appMs, info.usbMs, info.appMs);
+            swprintf_s(line, L"Capture card %.1f ms  \x00B7  App %.2f ms", info.usbMs, info.appMs);
         else
-            swprintf_s(line, L"App latency %.2f ms", info.appMs);
-        Text(line, Rect(box.left + 12, box.top + 28, box.right - 8, box.top + 46), caption_.Get(), kText);
+            swprintf_s(line, L"App %.2f ms", info.appMs);
+        Text(line, Rect(left + 12, top + 68, right - 12, top + 84), caption_.Get(), kSubtle);
+
+        // Last minute of latency.
+        Sparkline(Rect(left + 12, top + 90, right - 12, top + 120), info.latencyHistory, kAccent);
+
+        float y = top + 126;
         swprintf_s(line, L"Dropped %llu", info.dropped);
-        Text(line, Rect(box.left + 12, box.top + 46, box.left + 100, box.top + 64), caption_.Get(), kSubtle);
-        const D2D1_RECT_F meter = Rect(box.left + 104, box.top + 53, box.right - 12, box.top + 57);
+        Text(line, Rect(left + 12, y, left + 110, y + 16), caption_.Get(),
+             info.dropped ? kWarn : kSubtle);
+        const D2D1_RECT_F meter = Rect(left + 116, y + 6, right - 12, y + 10);
         Fill(meter, 0x3A414D, 1.0f, 2);
         const float p = std::sqrt(std::clamp(info.audioPeak, 0.0f, 1.0f));
         Fill(Rect(meter.left, meter.top, meter.left + (meter.right - meter.left) * p, meter.bottom),
              p > 0.95f ? kBad : p > 0.75f ? kWarn : kGood, 1.0f, 2);
+        y += 20;
+        auto stageRow = [&](const wchar_t* name, const StageStatus& st) {
+            swprintf_s(line, L"%s  %.1f ms  \x00B7  p95 %.1f  \x00B7  p99 %.1f", name,
+                       st.medianMs, st.p95Ms, st.p99Ms);
+            Text(line, Rect(left + 12, y, right - 12, y + 16), caption_.Get(), kText);
+            y += 20;
+        };
+        if (nireRow) stageRow(L"NIRE", info.nire);
+        if (rifeRow) stageRow(L"RIFE", info.rife);
 
         // Controller section: only while mouse & keyboard is captured or the PS5 link is up.
         if (info.inputCaptured || info.rp.state == RpState::Connected) {
@@ -412,23 +459,49 @@ void Ui::DrawNoSignal(const D2D1_SIZE_F& size, const UiInfo& info) {
     alpha_ = 1.0f;
     Fill(Rect(0, 0, size.width, size.height), kBackground);
     const float cx = size.width / 2, cy = size.height / 2;
-    const D2D1_RECT_F card = Rect(cx - 250, cy - 150, cx + 250, cy + 150);
+    const D2D1_RECT_F card = Rect(cx - 260, cy - 196, cx + 260, cy + 196);
     Fill(card, kPanel, 1.0f, 16);
     Stroke(card, kBorder, 1.0f, 16);
 
     const bool connecting = info.capturing;
-    const D2D1_RECT_F badge = Rect(cx - 30, card.top + 30, cx + 30, card.top + 90);
-    Fill(badge, connecting ? kAccent : kWarn, 0.16f, 30);
+    const D2D1_RECT_F badge = Rect(cx - 28, card.top + 28, cx + 28, card.top + 84);
+    Fill(badge, connecting ? kAccent : kWarn, 0.16f, 28);
     Icon(kIconVideo, badge, connecting ? kAccent : kWarn, 1.0f, iconLarge_.Get());
     Text(connecting ? L"Waiting for signal" : L"No capture device",
-         Rect(card.left, card.top + 100, card.right, card.top + 134), big_.Get(), kText, 1.0f,
+         Rect(card.left, card.top + 94, card.right, card.top + 126), big_.Get(), kText, 1.0f,
          DWRITE_TEXT_ALIGNMENT_CENTER);
-    Text(info.message, Rect(card.left + 36, card.top + 138, card.right - 36, card.top + 214),
+
+    // Where the chain stops: device -> capture -> HDMI signal.
+    struct Step { const wchar_t* label; std::wstring value; int state; }; // 0 ok, 1 waiting, 2 missing
+    const bool haveDevice = info.testFile || !info.devices.empty();
+    const Step steps[] = {
+        {L"Capture device", info.testFile ? std::wstring(L"Test video") :
+             info.deviceName.empty() ? std::wstring(L"Not found") : info.deviceName,
+         haveDevice ? 0 : 2},
+        {L"Capture running", info.capturing ? std::wstring(L"Yes") : std::wstring(L"No"),
+         info.capturing ? 0 : haveDevice ? 1 : 2},
+        {L"HDMI signal", info.capturing ? std::wstring(L"Waiting") : std::wstring(L"\x2014"),
+         info.capturing ? 1 : 2},
+    };
+    float y = card.top + 140;
+    for (const Step& st : steps) {
+        const D2D1_RECT_F row = Rect(card.left + 40, y, card.right - 40, y + 30);
+        const UINT32 color = st.state == 0 ? kGood : st.state == 1 ? kWarn : kFaint;
+        Icon(st.state == 0 ? kIconCheck : st.state == 1 ? kIconDot : kIconClose,
+             Rect(row.left, row.top, row.left + 24, row.bottom), color);
+        Text(st.label, Rect(row.left + 32, row.top, row.left + 200, row.bottom), body_.Get(), kText);
+        Text(st.value, Rect(row.left + 200, row.top, row.right, row.bottom), body_.Get(), kSubtle,
+             1.0f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        y += 32;
+    }
+    Fill(Rect(card.left + 40, y + 4, card.right - 40, y + 5), kBorder);
+
+    Text(info.message, Rect(card.left + 36, y + 14, card.right - 36, card.bottom - 74),
          small_.Get(), kSubtle, 1.0f, DWRITE_TEXT_ALIGNMENT_CENTER,
          DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    Button(Rect(cx - 166, card.bottom - 66, cx - 6, card.bottom - 26), L"Settings",
+    Button(Rect(cx - 166, card.bottom - 62, cx - 6, card.bottom - 22), L"Settings",
            kIconSettings, [this] { settingsOpen_ = true; }, true);
-    Button(Rect(cx + 6, card.bottom - 66, cx + 166, card.bottom - 26), L"Refresh", kIconRefresh,
+    Button(Rect(cx + 6, card.bottom - 62, cx + 166, card.bottom - 22), L"Refresh", kIconRefresh,
            [this] { events_.push_back({UiCommand::RefreshDevices}); });
 }
 
@@ -477,15 +550,19 @@ void Ui::DrawTopBar(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info) {
     IconButton(Rect(r - 40, 10, r, 50), kIconStats, s.hud,
                [this, &s] { s.hud = !s.hud; events_.push_back({UiCommand::OverlaysChanged}); },
                L"Performance overlay (H)");
-    r -= 56;
-    if (info.hasVideo && info.appMs > 0) {
-        wchar_t value[32];
-        swprintf_s(value, L"%.1f ms", info.usbMs + info.appMs);
-        const float w = std::max(Measure(value, bodyBold_.Get()), 50.0f) + 4;
-        Text(L"LATENCY", Rect(r - w, 12, r, 28), caption_.Get(), kFaint, 1.0f,
-             DWRITE_TEXT_ALIGNMENT_TRAILING);
-        Text(value, Rect(r - w - 20, 26, r, 48), bodyBold_.Get(), kGood, 1.0f,
-             DWRITE_TEXT_ALIGNMENT_TRAILING);
+    r -= 54;
+    // Live status pills, right to left: latency, FPS, active experimental stages.
+    if (info.hasVideo) {
+        wchar_t value[48];
+        if (info.appMs > 0) {
+            const double total = info.usbMs + info.appMs;
+            swprintf_s(value, L"%.1f ms", total);
+            r = Pill(r, 16, value, total < 25 ? kGood : total < 50 ? kWarn : kBad);
+        }
+        swprintf_s(value, L"%.0f fps", info.fps);
+        r = Pill(r, 16, value, info.fps >= 55 ? kGood : info.fps >= 25 ? kWarn : kBad);
+        if (info.rife.state == StageState::Running) r = Pill(r, 16, L"RIFE", kAccent);
+        if (info.nire.state == StageState::Running) r = Pill(r, 16, L"NIRE", kAccent);
     }
 }
 
@@ -551,11 +628,22 @@ float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
     y = ToggleRow(y, L"V-Sync", L"No tearing, but adds up to 1 refresh of delay", s.vsync,
                   emit(UiCommand::PictureChanged));
 
-    // Audio.
     y = ToggleRow(y, L"FSR 1 spatial upscaling (F6)", L"EASU, active when the image is enlarged", s.fsrUpscaling,
                   emit(UiCommand::PictureChanged));
-    y = ToggleRow(y, L"30 fps motion interpolation (F7)", L"Experimental: 30 fps inside 60 Hz only; adds delay", s.frameGeneration,
-                  emit(UiCommand::PictureChanged));
+    {
+        // Motion interpolation lives in the Experimental tab now; leave a pointer.
+        const D2D1_RECT_F link = Rect(left, y, right, y + 36);
+        const bool hover = Hover(link);
+        Fill(link, hover ? kCardHover : kCard, 1.0f, 10);
+        Text(L"Frame generation and neural upscaling", Rect(left + 14, y, right - 120, y + 36),
+             body_.Get(), kSubtle);
+        Text(L"Experimental \x203A", Rect(right - 120, y, right - 14, y + 36), bodyBold_.Get(),
+             kAccent, 1.0f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        AddHit(link, [this] { tab_ = 2; scroll_ = 0; });
+        y += 44;
+    }
+
+    // Audio.
     y = SectionTitle(y, L"AUDIO");
     y = ToggleRow(y, L"HDMI audio passthrough", L"Play the capture card's audio on this PC",
                   s.audioEnabled, emit(UiCommand::AudioToggled));
@@ -643,10 +731,11 @@ float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
     Text(L"F11  Fullscreen     Tab  Settings     M  Mute\n"
          L"H  Performance overlay     C  Crosshair\n"
          L"S  Sharpening     R  Color range     F5  Refresh\n"
-         L"F8  Capture mouse & keyboard     P  Controller",
-         Rect(left, y, right, y + 84), small_.Get(), kFaint, 1.0f,
+         L"F8  Capture mouse & keyboard     P  Controller\n"
+         L"F6  FSR upscaling     F7  Interpolation     X  Experimental",
+         Rect(left, y, right, y + 104), small_.Get(), kFaint, 1.0f,
          DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    y += 100;
+    y += 120;
 
     return y;
 }
@@ -674,9 +763,9 @@ void Ui::DrawSettings(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info) 
     {
         const D2D1_RECT_F bar = Rect(left, y, right, y + 36);
         Fill(bar, kCard, 1.0f, 9);
-        const wchar_t* names[] = {L"Video & audio", L"Controller"};
-        const float w = (bar.right - bar.left - 6) / 2;
-        for (int i = 0; i < 2; ++i) {
+        const wchar_t* names[] = {L"Video & audio", L"Controller", L"Experimental"};
+        const float w = (bar.right - bar.left - 6) / 3;
+        for (int i = 0; i < 3; ++i) {
             const D2D1_RECT_F seg = Rect(bar.left + 3 + w * i, bar.top + 3,
                                          bar.left + 3 + w * (i + 1), bar.bottom - 3);
             const bool selected = tab_ == i;
@@ -690,7 +779,8 @@ void Ui::DrawSettings(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info) 
         }
         y += 48;
     }
-    y = tab_ == 0 ? DrawVideoTab(y, s, info) : DrawControllerTab(y, s, info);
+    y = tab_ == 0 ? DrawVideoTab(y, s, info) :
+        tab_ == 1 ? DrawControllerTab(y, s, info) : DrawExperimentalTab(y, s, info);
 
     ctx_->PopAxisAlignedClip();
     contentHeight_ = y + scroll_ - viewTop;
@@ -883,26 +973,10 @@ float Ui::DrawControllerTab(float y, Settings& s, const UiInfo& info) {
     const RpStatus& rp = info.rp;
 
     // Fair-play notice.
-    {
-        const std::wstring notice =
-            L"Mouse & keyboard emulation may break the rules of some online games. "
-            L"Aim assist is applied by the game; driving an analog stick with a mouse "
-            L"cannot match native mouse precision. No macros, recoil scripts or automated aiming.";
-        ComPtr<IDWriteTextLayout> layout;
-        float h = 60;
-        if (SUCCEEDED(dwrite_->CreateTextLayout(notice.c_str(), static_cast<UINT32>(notice.size()),
-                                                small_.Get(), right - left - 52, 400, &layout))) {
-            DWRITE_TEXT_METRICS m{};
-            layout->GetMetrics(&m);
-            h = m.height + 20;
-        }
-        const D2D1_RECT_F card = Rect(left, y, right, y + h);
-        Fill(card, kWarn, 0.10f, 10);
-        Icon(kIconWarning, Rect(left + 8, y + 8, left + 36, y + 32), kWarn);
-        Text(notice, Rect(left + 42, y + 10, right - 10, y + h - 6), small_.Get(), kSubtle, 1.0f,
-             DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-        y += h + 10;
-    }
+    y = Notice(y, L"Mouse & keyboard emulation may break the rules of some online games. "
+                  L"Aim assist is applied by the game; driving an analog stick with a mouse "
+                  L"cannot match native mouse precision. No macros, recoil scripts or automated aiming.",
+               kWarn, kIconWarning);
 
     // ------------------------------------------------ PS5 connection
     y = SectionTitle(y, L"PS5 REMOTE PLAY (INPUT ONLY)");
@@ -1099,6 +1173,216 @@ float Ui::DrawControllerTab(float y, Settings& s, const UiInfo& info) {
                    rp.submitAvgUs, rp.submitMaxUs, rtt);
         y = Paragraph(y, text, kSubtle, 18);
     }
+    return y + 16;
+}
+
+// ---------------------------------------------------------------- experimental
+
+namespace {
+const wchar_t* StageStateName(StageState state) {
+    switch (state) {
+        case StageState::Unavailable: return L"Not in this build";
+        case StageState::Off: return L"Off";
+        case StageState::Loading: return L"Loading";
+        case StageState::Running: return L"Running";
+        case StageState::Fallback: return L"Passthrough";
+        case StageState::Error: return L"Error";
+    }
+    return L"";
+}
+
+UINT32 StageStateColor(StageState state) {
+    switch (state) {
+        case StageState::Running: return kGood;
+        case StageState::Loading: case StageState::Fallback: return kWarn;
+        case StageState::Error: return kBad;
+        default: return kFaint;
+    }
+}
+} // namespace
+
+float Ui::Pill(float right, float top, const std::wstring& text, UINT32 dot) {
+    const float w = Measure(text, bodyBold_.Get()) + 32;
+    const D2D1_RECT_F r = Rect(right - w, top, right, top + 28);
+    Fill(r, kCard, 1.0f, 14);
+    brush_->SetColor(D2D1::ColorF(dot, alpha_));
+    ctx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.left + 14, top + 14), 3.5f, 3.5f), brush_.Get());
+    Text(text, Rect(r.left + 24, top, r.right - 8, r.bottom), bodyBold_.Get(), kText);
+    return r.left - 8;
+}
+
+void Ui::Sparkline(const D2D1_RECT_F& r, const std::vector<float>& values, UINT32 rgb) {
+    Fill(r, 0xFFFFFF, 0.04f, 4);
+    if (values.size() < 2) return;
+    float hi = 1.0f;
+    for (float v : values) hi = std::max(hi, v);
+    hi *= 1.15f;
+    const float w = r.right - r.left, h = r.bottom - r.top - 4;
+    const float step = w / static_cast<float>(values.size() - 1);
+    brush_->SetColor(D2D1::ColorF(rgb, alpha_));
+    D2D1_POINT_2F prev{};
+    for (size_t i = 0; i < values.size(); ++i) {
+        const D2D1_POINT_2F p = D2D1::Point2F(r.left + step * static_cast<float>(i),
+                                              r.bottom - 2 - std::max(0.0f, values[i]) / hi * h);
+        if (i) ctx_->DrawLine(prev, p, brush_.Get(), 1.5f);
+        prev = p;
+    }
+}
+
+float Ui::Notice(float y, const std::wstring& text, UINT32 tint, wchar_t glyph) {
+    const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
+    ComPtr<IDWriteTextLayout> layout;
+    float h = 60;
+    if (SUCCEEDED(dwrite_->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()),
+                                            small_.Get(), right - left - 52, 400, &layout))) {
+        DWRITE_TEXT_METRICS m{};
+        layout->GetMetrics(&m);
+        h = m.height + 20;
+    }
+    const D2D1_RECT_F card = Rect(left, y, right, y + h);
+    Fill(card, tint, 0.10f, 10);
+    Icon(glyph, Rect(left + 8, y + 8, left + 36, y + 32), tint);
+    Text(text, Rect(left + 42, y + 10, right - 10, y + h - 6), small_.Get(), kSubtle, 1.0f,
+         DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    return y + h + 10;
+}
+
+float Ui::StageCard(float y, const std::wstring& name, const StageStatus& st) {
+    const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
+    const bool running = st.state == StageState::Running || st.state == StageState::Fallback;
+    std::wstring sub = st.detail;
+    if (!st.engineState.empty()) sub += (sub.empty() ? L"" : L"\n") + st.engineState;
+    float subH = 0;
+    if (!sub.empty()) {
+        ComPtr<IDWriteTextLayout> layout;
+        if (SUCCEEDED(dwrite_->CreateTextLayout(sub.c_str(), static_cast<UINT32>(sub.size()),
+                                                small_.Get(), right - left - 28, 400, &layout))) {
+            DWRITE_TEXT_METRICS m{};
+            layout->GetMetrics(&m);
+            subH = m.height + 6;
+        }
+    }
+    const float h = 44 + subH + (running ? 52 : 0) + (st.backend.empty() ? 0 : 18);
+    const D2D1_RECT_F card = Rect(left, y, right, y + h);
+    Fill(card, kCard, 1.0f, 10);
+    const UINT32 color = StageStateColor(st.state);
+    brush_->SetColor(D2D1::ColorF(color, alpha_));
+    ctx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(left + 18, y + 22), 5, 5), brush_.Get());
+    Text(name, Rect(left + 32, y + 10, right - 130, y + 34), bodyBold_.Get(), kText);
+    Text(StageStateName(st.state), Rect(right - 140, y + 10, right - 14, y + 34), caption_.Get(),
+         color, 1.0f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    float cy = y + 38;
+    if (!st.backend.empty()) {
+        std::wstring line = st.backend;
+        if (st.inWidth && st.outWidth) {
+            wchar_t dims[64];
+            swprintf_s(dims, L"  \x00B7  %u\x00D7%u \x2192 %u\x00D7%u", st.inWidth, st.inHeight,
+                       st.outWidth, st.outHeight);
+            line += dims;
+        }
+        Text(line, Rect(left + 14, cy, right - 14, cy + 16), caption_.Get(), kSubtle);
+        cy += 18;
+    }
+    if (!sub.empty()) {
+        Text(sub, Rect(left + 14, cy, right - 14, cy + subH), small_.Get(), kFaint, 1.0f,
+             DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        cy += subH;
+    }
+    if (running) {
+        // Measured stage time; never a theoretical number.
+        const float cw = (right - left - 28) / 4;
+        wchar_t v[32];
+        const double values[] = {st.medianMs, st.p95Ms, st.p99Ms};
+        const wchar_t* labels[] = {L"MEDIAN", L"P95", L"P99", L"VRAM"};
+        for (int i = 0; i < 4; ++i) {
+            const float x = left + 14 + cw * static_cast<float>(i);
+            if (i < 3) swprintf_s(v, L"%.1f ms", values[i]);
+            else swprintf_s(v, L"%.0f MB", st.vramMB);
+            Text(labels[i], Rect(x, cy + 4, x + cw, cy + 20), caption_.Get(), kFaint);
+            Text(v, Rect(x, cy + 20, x + cw, cy + 42), bodyBold_.Get(), kText);
+        }
+        cy += 46;
+    }
+    return y + h + 8;
+}
+
+float Ui::FileRow(float y, const std::wstring& label, const std::wstring& path, int index) {
+    const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
+    Text(label, Rect(left, y, right, y + 20), body_.Get(), kSubtle);
+    y += 26;
+    if (!path.empty()) {
+        const size_t slash = path.find_last_of(L"\\/");
+        const std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
+        const D2D1_RECT_F file = Rect(left, y, right, y + 40);
+        Fill(file, kCard, 1.0f, 9);
+        Icon(kIconFile, Rect(left + 8, y, left + 36, y + 40), kSubtle);
+        Text(name, Rect(left + 40, y, right - 48, y + 40), body_.Get(), kText);
+        IconButton(Rect(right - 40, y + 4, right - 4, y + 36), kIconDelete, false,
+                   [this, index] { events_.push_back({UiCommand::ClearEngineFile, index}); }, nullptr);
+        return y + 48;
+    }
+    Button(Rect(left, y, right, y + 40), L"Choose engine or model\x2026", kIconFile,
+           [this, index] { events_.push_back({UiCommand::ChooseEngineFile, index}); });
+    return y + 52;
+}
+
+float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
+    auto emit = [this](UiCommand c, int i = 0) { return [this, c, i] { events_.push_back({c, i}); }; };
+    const auto changed = emit(UiCommand::ExperimentalChanged);
+
+    y = Notice(y, L"Work in progress. These can add delay, use a lot of GPU memory, or fail to "
+                  L"start. NIRE and RIFE switch off every time DirectView starts.",
+               kWarn, kIconWarning);
+
+    // ------------------------------------------------ NIRE
+    NireSettings& n = s.nire;
+    y = SectionTitle(y, L"NIRE \x00B7 NEURAL UPSCALER");
+    y = StageCard(y, L"NIRE-SR1", info.nire);
+    y = ToggleRow(y, L"Neural upscaling", L"Rebuilds detail from the captured image on the GPU",
+                  n.enabled, changed);
+    y = FileRow(y, L"Engine or model", n.enginePath, 0);
+    y = Segmented(y, L"Precision", {L"FP16", L"FP32", L"INT8"}, n.precision, changed);
+    y = Segmented(y, L"Tiled inference", {L"Off", L"Auto", L"On"}, n.tileMode, changed);
+    if (n.tileMode == 2) {
+        y = SliderRow(y, L"Tile size", n.tileSize, 128, 1024, L" px", changed);
+        y = SliderRow(y, L"Tile overlap", n.tileOverlap, 0, 128, L" px", changed);
+    }
+    y = ToggleRow(y, L"Temporal reconstruction (NIRE-T1)",
+                  L"Uses one previous frame; needs a T1 model", n.temporal, changed);
+    y = ToggleRow(y, L"Show NIRE timings in overlay", L"", n.showTimings, changed);
+
+    // ------------------------------------------------ frame generation
+    RifeSettings& r = s.rife;
+    y = SectionTitle(y, L"FRAME GENERATION");
+    y = Paragraph(y, L"Generated frames are estimates shown between real ones. They never change "
+                     L"the game's own frame rate and always add some delay. Only one method runs "
+                     L"at a time.", kFaint, 18);
+    y = ToggleRow(y, L"Built-in 30-in-60 interpolation (F7)",
+                  L"Shader, no AI. 30 fps games inside a 60 Hz signal only", s.frameGeneration,
+                  [this, &s] {
+                      if (s.frameGeneration) s.rife.enabled = false;
+                      events_.push_back({UiCommand::PictureChanged});
+                      events_.push_back({UiCommand::ExperimentalChanged});
+                  });
+    y = StageCard(y, L"RIFE 4.26", info.rife);
+    y = ToggleRow(y, L"RIFE frame generation", L"AI in-between frames on the GPU",
+                  r.enabled, [this, &s] {
+                      if (s.rife.enabled) s.frameGeneration = false;
+                      events_.push_back({UiCommand::PictureChanged});
+                      events_.push_back({UiCommand::ExperimentalChanged});
+                  });
+    y = FileRow(y, L"Engine or model", r.enginePath, 1);
+    y = Segmented(y, L"Backend", {L"TensorRT", L"CUDA (ONNX)"}, r.backend, changed);
+    y = Segmented(y, L"Precision", {L"FP16", L"FP32"}, r.precision, changed);
+    flowChoice_ = r.flowScale < 0.75f ? 1 : 0;
+    y = Segmented(y, L"Flow scale", {L"1.0  Quality", L"0.5  Speed"}, flowChoice_,
+                  [this, &s] {
+                      s.rife.flowScale = flowChoice_ == 1 ? 0.5f : 1.0f;
+                      events_.push_back({UiCommand::ExperimentalChanged});
+                  });
+    y = ToggleRow(y, L"Scene-change fallback", L"Show the real frame on cuts instead of morphing",
+                  r.sceneChangeFallback, changed);
+    y = ToggleRow(y, L"Show RIFE timings in overlay", L"", r.showTimings, changed);
     return y + 16;
 }
 

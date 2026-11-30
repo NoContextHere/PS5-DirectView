@@ -19,13 +19,16 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Build tests
-        run: cmake --build build --config Release --target InputTests CryptoTests --parallel
+        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests --parallel
 
       - name: Input tests
         run: build\Release\InputTests.exe
 
       - name: Crypto tests
         run: build\Release\CryptoTests.exe
+
+      - name: Experimental tests
+        run: build\Release\ExperimentalTests.exe
 
       - name: Upload exe
         uses: actions/upload-artifact@v7
