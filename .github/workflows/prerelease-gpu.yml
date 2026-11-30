@@ -15,7 +15,7 @@ on:
         type: string
   push:
     branches: ['claude/project-thread-ry1ier']
-    paths: ['.github/workflows/prerelease-gpu.yml', '.github/scripts/**', '.github/prerelease-notes.md']
+    paths: ['.github/workflows/prerelease-gpu.yml', '.github/scripts/**', '.github/prerelease-notes.md', 'src/**', 'CMakeLists.txt']
 
 env:
   RELEASE_TAG: ${{ inputs.tag || 'v1.4.0-test.1' }}
@@ -55,7 +55,7 @@ jobs:
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake --build build --parallel --target PS5DirectView InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests
+          cmake --build build --parallel -- -k 0 PS5DirectView InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests
 
       - name: Tests (CPU-side; no GPU on the runner)
         shell: pwsh
