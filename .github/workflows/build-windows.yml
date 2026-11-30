@@ -19,7 +19,7 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Build tests
-        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests --parallel
+        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests --parallel
 
       - name: Input tests
         run: build\Release\InputTests.exe
@@ -38,6 +38,9 @@ jobs:
 
       - name: Frame generation cadence tests
         run: build\Release\FrameGenerationTests.exe
+
+      - name: Default model catalog tests
+        run: build\Release\ModelCatalogTests.exe
 
       - name: Upload exe
         uses: actions/upload-artifact@v7

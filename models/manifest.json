@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "_comment": "Default models per GPU class, read by src/experimental/ModelCatalog.h. Rules are tried in order; the first whose 'match' fits the GPU (class light/medium/heavy, family gtx16/rtx20/rtx30/rtx40/rtx50/newer, or 'any') and whose max_long_side fits the frame wins. Upscaler rules see the capture size, RIFE rules see the frame RIFE gets (after NIRE). Built by tools/models/build_pack.py; reasons in docs/MODELS.md.",
+  "rules": {
+    "upscaler": [
+      {
+        "match": [
+          "any"
+        ],
+        "max_long_side": 2560,
+        "file": "nire/nire_small_x2.onnx"
+      }
+    ],
+    "framegen": [
+      {
+        "match": [
+          "heavy"
+        ],
+        "max_long_side": 1920,
+        "file": "rife/rife_v4.25-heavy_s1.0_fp16.onnx"
+      },
+      {
+        "match": [
+          "heavy"
+        ],
+        "file": "rife/rife_v4.25_s1.0_fp16.onnx"
+      },
+      {
+        "match": [
+          "medium"
+        ],
+        "max_long_side": 2560,
+        "file": "rife/rife_v4.25_s1.0_fp16.onnx"
+      },
+      {
+        "match": [
+          "any"
+        ],
+        "file": "rife/rife_v4.25-lite_s1.0_fp16.onnx"
+      }
+    ]
+  },
+  "models": [
+    {
+      "file": "nire/nire_small_x2.onnx",
+      "kind": "upscaler",
+      "name": "NIRE small x2",
+      "license": "AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below)",
+      "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_small_x2.yaml",
+      "author": "DirectView project",
+      "bytes": 189422,
+      "sha256": "f2e32e753f8af32124082c07bf2cd11be962728b2135f5b6a4c0db4a4aa888b4",
+      "gflops_1080p": 75.2,
+      "note": ""
+    },
+    {
+      "file": "rife/rife_v4.25-lite_s1.0_fp16.onnx",
+      "kind": "framegen",
+      "name": "RIFE 4.25 lite",
+      "license": "MIT",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "author": "hzwer (Practical-RIFE)",
+      "bytes": 11341257,
+      "sha256": "28f186568530e8c0c51fcfdb52ef110184e5a1b91cb9ee95a3d92ab676ceb578",
+      "gflops_1080p": 47.3,
+      "note": ""
+    },
+    {
+      "file": "rife/rife_v4.25_s1.0_fp16.onnx",
+      "kind": "framegen",
+      "name": "RIFE 4.25",
+      "license": "MIT",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "author": "hzwer (Practical-RIFE)",
+      "bytes": 11425425,
+      "sha256": "0f2c2755644be152d3914237335a409e3f945693f56518fdc155a6d6e8dc5407",
+      "gflops_1080p": 92.8,
+      "note": ""
+    },
+    {
+      "file": "rife/rife_v4.25-heavy_s1.0_fp16.onnx",
+      "kind": "framegen",
+      "name": "RIFE 4.25 heavy",
+      "license": "MIT",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "author": "hzwer (Practical-RIFE)",
+      "bytes": 43423062,
+      "sha256": "0490b47f017f38558564d8456607c0384a023a2f78fdde3a56b4097016fafedf",
+      "gflops_1080p": 293.8,
+      "note": ""
+    }
+  ]
+}

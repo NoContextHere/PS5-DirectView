@@ -105,6 +105,12 @@ if(PS5DV_WIN)
     OUTPUT_NAME "PS5DirectView"
     VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:PS5DirectView>")
   target_compile_features(PS5DirectView PRIVATE cxx_std_20)
+  # Default NIRE/RIFE models per GPU class (models/manifest.json, docs/MODELS.md),
+  # next to the exe where the app looks for them.
+  if((DIRECTVIEW_ENABLE_NIRE OR DIRECTVIEW_ENABLE_RIFE) AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/models/manifest.json")
+    add_custom_command(TARGET PS5DirectView POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/models" "$<TARGET_FILE_DIR:PS5DirectView>/models")
+  endif()
 endif()
 
 # Offline unit tests. InputTests uses Windows virtual-key codes; the rest are
@@ -163,6 +169,15 @@ target_include_directories(NireTests PRIVATE src)
 target_compile_features(NireTests PRIVATE cxx_std_20)
 if(PS5DV_WIN)
   target_compile_options(NireTests PRIVATE /EHsc /utf-8)
+endif()
+
+# Default-model catalog: GPU classes, models/manifest.json rules (portable, no GPU needed).
+add_executable(ModelCatalogTests EXCLUDE_FROM_ALL tests/ModelCatalogTests.cpp)
+target_include_directories(ModelCatalogTests PRIVATE src)
+target_compile_features(ModelCatalogTests PRIVATE cxx_std_20)
+target_compile_definitions(ModelCatalogTests PRIVATE DV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(PS5DV_WIN)
+  target_compile_options(ModelCatalogTests PRIVATE /EHsc /utf-8)
 endif()
 
 add_executable(FrameGenerationTests EXCLUDE_FROM_ALL tests/FrameGenerationTests.cpp)
