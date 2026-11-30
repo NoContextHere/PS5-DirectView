@@ -22,7 +22,7 @@ RTX 2070 Super, and the full workflow from captures to a running engine.
 | Any ONNX upscaler, not just NIRE's own: x1.5/x2/x4, RGB or BGR, 0..1 / 0..255 / -1..1, input sizes in multiples of 2-64 | Built: model sidecar schema 2, `import_model.py` measures it for you |
 | Output size: model native, or fitted into 3840x2160 with an antialiased resample (e.g. x2 on 1440p) | Built, fused into the output kernel |
 | Engine cache per GPU and TensorRT version, rebuilt in the background when the capture size changes | Built (`%LOCALAPPDATA%\PS5DirectView\nire\engines`) |
-| Default model per GPU when none is chosen | Hook built (`NireDefaultModel.cpp`); no default model is installed yet |
+| Default model per GPU when none is chosen | Built: three NIRE models trained on open 4K film footage ship in `models\` ([MODELS.md](MODELS.md)) |
 | TensorRT engine build (Python and in-app from `.onnx`), version/GPU sidecar | Built |
 | PyTorch vs TensorRT numerical validation | Built (`validate_engine.py`), needs a GPU |
 | Benchmarks with median / P95 / P99, preset sweep | Built (`benchmark.py`), needs a GPU |
@@ -366,10 +366,12 @@ ignored, so files from newer tools still load.
 | `trained` | `false` shows a warning (an untrained NIRE is bilinear) | |
 | `license`, `source_url` | Where the weights come from | |
 
-Model folders: models are found wherever you pick them. The default model for
-a GPU is chosen by `NireDefaultModelPath` in
-`src/experimental/nire/NireDefaultModel.cpp` from the GPU's compute
-capability, SM count and VRAM and the capture size.
+Model folders: models are found wherever you pick them. With no model picked,
+`NireDefaultModelPath` (`src/experimental/nire/NireDefaultModel.cpp`) picks the
+default for your GPU class and capture size from `models\manifest.json` next
+to the exe (or your own manifest in `%LOCALAPPDATA%\PS5DirectView\models`).
+Which file each GPU gets, why, and how to make your own model the default:
+[MODELS.md](MODELS.md).
 
 ## Not built yet
 

@@ -2,6 +2,7 @@
 *.bat text eol=crlf
 *.patch -text
 *.mp4 binary
+*.onnx binary
 *.png binary
 *.ico binary
 third_party/** linguist-vendored

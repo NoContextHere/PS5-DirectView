@@ -13,9 +13,6 @@ name: Models
 # The build machines have full internet; the hosts these files live on are
 # not reachable from everywhere. Run by hand (Actions > Models > Run workflow).
 on:
-  push:  # temporary, while the defaults are made; removed before merging
-    branches: ['claude/project-thread-khjdix']
-    paths: ['tools/models/make_trainset.py']
   workflow_dispatch:
     inputs:
       job:
@@ -132,7 +129,7 @@ jobs:
           gh release upload models-staging dist/* --clobber
 
   trainset:
-    if: github.event_name == 'push' || inputs.job == 'trainset'
+    if: inputs.job == 'trainset'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5

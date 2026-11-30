@@ -13,6 +13,9 @@ Bilinear, bicubic and Lanczos are the baselines (FSR 1 EASU, DirectView's
 built-in upscaler, is a sharpened Lanczos-class filter).
 
 Weights load through spandrel (MIT), so any architecture it knows works.
+ONNX files run through ONNX Runtime on the CPU exactly as shipped (FP16 files
+included), using their "<stem>.nire.json" sidecar for padding, value range and
+colour order, so a finished default model is scored the way DirectView runs it.
 """
 
 from __future__ import annotations
@@ -97,6 +100,44 @@ def gflops_1080p(model) -> float:
     return fc.get_total_flops() * 16 / 1e9  # convolutions scale with pixel count
 
 
+def onnx_runner(path: Path):
+    """Run an exported upscaler like NIRE does: pad to input_multiple, map ranges, crop."""
+    import onnxruntime as ort
+
+    side = path.with_suffix(".nire.json")
+    meta = json.loads(side.read_text()) if side.exists() else {}
+    sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    inp = sess.get_inputs()[0]
+    fp16 = "float16" in inp.type
+    mult = int(meta.get("input_multiple", 1) or 1)
+    lo_in, hi_in = meta.get("input_range", [0, 1])
+    lo_out, hi_out = meta.get("output_range", [0, 1])
+    bgr = meta.get("color_order", "rgb") == "bgr"
+
+    def run(x: torch.Tensor) -> torch.Tensor:
+        _, _, h, w = x.shape
+        ph, pw = (-h) % mult, (-w) % mult
+        xp = F.pad(x, (0, pw, 0, ph), mode="replicate") if ph or pw else x
+        if bgr:
+            xp = xp.flip(1)
+        feed = (xp * (hi_in - lo_in) + lo_in).numpy().astype(np.float16 if fp16 else np.float32)
+        y = torch.from_numpy(sess.run(None, {inp.name: feed})[0].astype(np.float32))
+        y = (y - lo_out) / (hi_out - lo_out)
+        if bgr:
+            y = y.flip(1)
+        s = y.shape[-1] / xp.shape[-1]
+        return y[..., : round(h * s), : round(w * s)]
+
+    gf = meta.get("gflops_1080p_to_4k")
+    if gf is None and meta.get("model_config"):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nire"))
+        from nire.model import ModelConfig, estimate_cost
+        gf = estimate_cost(ModelConfig.from_dict(meta["model_config"]), 1920, 1080)["gflops"]
+    extra = {"architecture": meta.get("arch", "onnx"), "gflops_1080p": float(gf) if gf is not None else float("nan"),
+             "precision": "fp16" if fp16 else "fp32", "file": path.name}
+    return run, extra, float(meta.get("scale", 2) or 2)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--models", required=True, help="folder of .pth/.safetensors/.onnx candidates")
@@ -177,6 +218,16 @@ def main() -> int:
         score(model_id, lambda x, mdl=model: mdl(x),
               {"architecture": desc.architecture.id, "size": list(desc.tags), "params": params, "gflops_1080p": gf,
                "file": path.name})
+
+    onnx_files = [p for p in sorted(Path(args.models).iterdir()) if p.suffix.lower() == ".onnx"]
+    for path in onnx_files[shard::shards]:
+        if only and path.stem not in only:
+            continue
+        run, extra, scale = onnx_runner(path)
+        if scale != 2:
+            print(f"skip {path.stem}: scale {scale}")
+            continue
+        score(path.stem, run, extra)
     return 0
 
 

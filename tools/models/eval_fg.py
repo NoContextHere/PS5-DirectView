@@ -107,6 +107,22 @@ def interpolate(net, head, mult: int, i0: torch.Tensor, i1: torch.Tensor) -> tor
     return out[:, :, :h, :w].clamp(0, 1)
 
 
+class Lpips:
+    """LPIPS (AlexNet), lower is better; skipped when the AlexNet weights are not in the torch hub cache."""
+
+    def __init__(self):
+        self.fn = None
+        try:
+            import lpips  # BSD-2
+            self.fn = lpips.LPIPS(net="alex", verbose=False).eval()
+        except Exception as e:  # noqa: BLE001
+            print(f"note: LPIPS unavailable ({type(e).__name__}); reporting PSNR/SSIM only")
+
+    @torch.inference_mode()
+    def __call__(self, a: torch.Tensor, b: torch.Tensor):
+        return None if self.fn is None else float(self.fn(a * 2 - 1, b * 2 - 1).mean())
+
+
 def gflops(net, head, mult: int, h: int, w: int) -> float:
     from torch.utils.flop_counter import FlopCounterMode
     x = torch.rand(1, 3, h, w)
@@ -148,10 +164,15 @@ def main() -> int:
     print(f"{len(usable)} of {len(frames)} triplets usable (others static or scene cuts)")
 
     results = {"triplets": [x[0] for x in usable], "models": []}
-    blend = [psnr(((x[1][0] + x[1][2]) / 2)[0].numpy(), x[1][1][0].numpy()) for x in usable]
-    blend_ssim = [ssim_y(((x[1][0] + x[1][2]) / 2)[0].numpy(), x[1][1][0].numpy()) for x in usable]
+    lp = Lpips()
+    blend_out = [((x[1][0] + x[1][2]) / 2) for x in usable]
+    blend = [psnr(o[0].numpy(), x[1][1][0].numpy()) for o, x in zip(blend_out, usable)]
+    blend_ssim = [ssim_y(o[0].numpy(), x[1][1][0].numpy()) for o, x in zip(blend_out, usable)]
+    blend_lp = [lp(o, x[1][1]) for o, x in zip(blend_out, usable)]
     results["models"].append({"id": "blend", "scale": None, "psnr": float(np.mean(blend)),
-                              "ssim": float(np.mean(blend_ssim)), "per_triplet_psnr": blend, "gflops_1080p": 0.0})
+                              "ssim": float(np.mean(blend_ssim)), "per_triplet_psnr": blend, "gflops_1080p": 0.0,
+                              "lpips": None if blend_lp[0] is None else float(np.mean(blend_lp)),
+                              "per_triplet_lpips": blend_lp})
     print(f"{'blend (baseline)':<22} PSNR {np.mean(blend):6.2f}  SSIM {np.mean(blend_ssim):.4f}")
 
     for version in args.versions.split(","):
@@ -161,7 +182,7 @@ def main() -> int:
         for scale in (float(s) for s in args.scales.split(",")):
             net, head, mult = load(version, Path(args.weights), scale)
             gf = gflops(net, head, mult, 1080, 1920)
-            ps, ss, secs = [], [], []
+            ps, ss, lps, secs = [], [], [], []
             for name, f, _ in usable:
                 t0 = time.perf_counter()
                 out = interpolate(net, head, mult, f[0], f[2])
@@ -169,13 +190,16 @@ def main() -> int:
                 o, gt = out[0].numpy(), f[1][0].numpy()
                 ps.append(psnr(o, gt))
                 ss.append(ssim_y(o, gt))
+                lps.append(lp(out, f[1]))
             entry = {"id": f"rife-v{version}", "version": version, "scale": scale, "pad_multiple": mult,
                      "psnr": float(np.mean(ps)), "ssim": float(np.mean(ss)), "psnr_min": float(np.min(ps)),
                      "gflops_1080p": gf, "cpu_ms_1080p": 1000 * float(np.median(secs)),
                      "params": sum(p.numel() for p in net.parameters()) + (sum(p.numel() for p in head.parameters()) if head else 0),
-                     "per_triplet_psnr": ps}
+                     "per_triplet_psnr": ps, "per_triplet_lpips": lps,
+                     "lpips": None if lps[0] is None else float(np.mean(lps))}
             results["models"].append(entry)
-            print(f"rife-v{version:<11} s{scale:<4} PSNR {entry['psnr']:6.2f}  SSIM {entry['ssim']:.4f}  "
+            lp_txt = f"LPIPS {entry['lpips']:.4f}  " if entry["lpips"] is not None else ""
+            print(f"rife-v{version:<11} s{scale:<4} PSNR {entry['psnr']:6.2f}  SSIM {entry['ssim']:.4f}  {lp_txt}"
                   f"min {entry['psnr_min']:5.2f}  {gf:7.1f} GFLOP  CPU {entry['cpu_ms_1080p']:7.0f} ms  "
                   f"{entry['params'] / 1e6:.2f} M params")
             Path(args.out).write_text(json.dumps(results, indent=2))

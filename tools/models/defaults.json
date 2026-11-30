@@ -1,0 +1,117 @@
+{
+  "_comment": "Default models per GPU class, read by src/experimental/ModelCatalog.h. Rules are tried in order; the first whose 'match' fits the GPU (class light/medium/heavy, family gtx16/rtx20/rtx30/rtx40/rtx50/newer, or 'any') and whose max_long_side fits the frame wins. Upscaler rules see the capture size, RIFE rules see the frame RIFE gets (after NIRE). Built by tools/models/build_pack.py; reasons in docs/MODELS.md.",
+  "upscalers": [
+    {
+      "id": "nire_small_x2",
+      "source": "nire",
+      "checkpoint": "ck_small/best.pth",
+      "name": "NIRE small x2 (default, light GPUs)",
+      "license": "AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below)",
+      "author": "DirectView project",
+      "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_small_x2.yaml",
+      "training": "tools/models/configs/default_small_x2.yaml on tools/models/make_trainset.py output"
+    },
+    {
+      "id": "nire_base_x2",
+      "source": "nire",
+      "checkpoint": "ck_base/best.pth",
+      "name": "NIRE base x2 (default, medium GPUs)",
+      "license": "AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below)",
+      "author": "DirectView project",
+      "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_base_x2.yaml",
+      "training": "tools/models/configs/default_base_x2.yaml on tools/models/make_trainset.py output"
+    },
+    {
+      "id": "nire_large_x2",
+      "source": "nire",
+      "checkpoint": "ck_large/best.pth",
+      "name": "NIRE large x2 (default, heavy GPUs)",
+      "license": "AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below)",
+      "author": "DirectView project",
+      "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_large_x2.yaml",
+      "training": "tools/models/configs/default_large_x2.yaml on tools/models/make_trainset.py output"
+    }
+  ],
+  "framegen": [
+    {
+      "id": "rife_v4.25-lite_s1.0_fp16",
+      "version": "4.25-lite",
+      "checkpoint": "flownet_v4.25.lite.pkl",
+      "scale": 1.0,
+      "name": "RIFE 4.25 lite (default, light GPUs)",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 47.3
+    },
+    {
+      "id": "rife_v4.25_s1.0_fp16",
+      "version": "4.25",
+      "checkpoint": "flownet_v4.25.pkl",
+      "scale": 1.0,
+      "name": "RIFE 4.25 (default, medium GPUs)",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 92.8
+    },
+    {
+      "id": "rife_v4.25-heavy_s1.0_fp16",
+      "version": "4.25-heavy",
+      "checkpoint": "flownet_v4.25.heavy.pkl",
+      "scale": 1.0,
+      "name": "RIFE 4.25 heavy (default, heavy GPUs)",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 293.8
+    },
+    {
+      "id": "rife_v4.25_s0.5_fp16",
+      "version": "4.25",
+      "checkpoint": "flownet_v4.25.pkl",
+      "scale": 0.5,
+      "name": "RIFE 4.25, flow at half size (default above 1440p)",
+      "license": "MIT",
+      "author": "hzwer (Practical-RIFE)",
+      "source_url": "https://github.com/hzwer/Practical-RIFE",
+      "gflops_1080p": 34.6
+    }
+  ],
+  "rules": {
+    "upscaler": [
+      {"match": ["heavy"], "max_long_side": 1920, "file": "nire/nire_large_x2.onnx"},
+      {"match": ["heavy"], "max_long_side": 2560, "file": "nire/nire_base_x2.onnx"},
+      {"match": ["medium"], "max_long_side": 1920, "file": "nire/nire_base_x2.onnx"},
+      {"match": ["medium", "light"], "max_long_side": 2560, "file": "nire/nire_small_x2.onnx"}
+    ],
+    "framegen": [
+      {"match": ["heavy"], "max_long_side": 1920, "file": "rife/rife_v4.25-heavy_s1.0_fp16.onnx"},
+      {"match": ["heavy", "medium"], "max_long_side": 2560, "file": "rife/rife_v4.25_s1.0_fp16.onnx"},
+      {"match": ["light"], "max_long_side": 2560, "file": "rife/rife_v4.25-lite_s1.0_fp16.onnx"},
+      {"match": ["any"], "file": "rife/rife_v4.25_s0.5_fp16.onnx"}
+    ]
+  },
+  "license_notes": [
+    "## Training data of the NIRE models",
+    "",
+    "The NIRE defaults were trained by this project on frames of two open films by the Blender Foundation,",
+    "both CC-BY 3.0: Sintel (c) copyright Blender Foundation | durian.blender.org and",
+    "Tears of Steel (c) copyright Blender Foundation | mango.blender.org, taken from Xiph.org's",
+    "lossless 4K frame archives (media.xiph.org). tools/models/make_trainset.py lists the exact frames.",
+    "",
+    "## MIT licence (RIFE weights, Practical-RIFE)",
+    "",
+    "Copyright (c) 2021 hzwer",
+    "",
+    "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated",
+    "documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation",
+    "the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to",
+    "permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright",
+    "notice and this permission notice shall be included in all copies or substantial portions of the Software.",
+    "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE",
+    "WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR",
+    "COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR",
+    "OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
+  ]
+}
