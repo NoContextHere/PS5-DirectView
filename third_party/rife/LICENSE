@@ -1,9 +1,9 @@
-RIFE v4.26 model architecture and weights
-=========================================
+RIFE 4.x model architectures and weights
+=======================================
 
-DirectView's tools/rife/ifnet_v4_26.py is adapted from vs-rife, which is based on
-Practical-RIFE. The flownet_v4.26.pkl weights are published by hzwer under the
-Practical-RIFE MIT licence. Both notices follow.
+DirectView's tools/rife/ifnet.py (RIFE 4.22 to 4.26, lite and heavy) is adapted
+from vs-rife, which is based on Practical-RIFE. The flownet_v4.*.pkl weights are
+published by hzwer under the Practical-RIFE MIT licence. Both notices follow.
 
 -----------------------------------------------------------------------------
 Practical-RIFE  https://github.com/hzwer/Practical-RIFE
