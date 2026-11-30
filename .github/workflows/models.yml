@@ -1,0 +1,158 @@
+name: Models
+
+# Default-model research for DirectView (tools/models/README.md):
+#   fetch    scans OpenModelDB for permissively licensed real-time 2x upscalers,
+#            downloads them, the RIFE 4.x weights and open-licence 4K / 60 fps
+#            footage, and cuts the fixed benchmark set;
+#   eval-sr  scores every upscaler on that set (3 shards in parallel);
+#   publish  puts weights, test set and results on the draft release
+#            "models-staging", so the rest of the work can run anywhere;
+#   trainset cuts the open-footage training set for the default NIRE models
+#            (make_trainset.py) and puts it on the same draft release.
+# Only a download helper: nothing in the app or its releases depends on it.
+# The build machines have full internet; the hosts these files live on are
+# not reachable from everywhere. Run by hand (Actions > Models > Run workflow).
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'benchmark (fetch + score upscalers) or trainset'
+        type: choice
+        options: [benchmark, trainset]
+        default: benchmark
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    if: inputs.job == 'benchmark'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Tools
+        run: |
+          python -m pip install --quiet numpy pillow gdown
+          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+      - name: Scan OpenModelDB for permissive real-time 2x upscalers
+        run: |
+          git clone --depth 1 https://github.com/OpenModelDB/open-model-database omdb
+          mkdir -p work
+          python tools/models/omdb_scan.py --db omdb --out work/candidates.json
+      - name: Download weights and footage
+        run: python tools/models/fetch.py --sources tools/models/sources.json --candidates work/candidates.json --out work/dl
+      - name: Cut the benchmark set
+        run: python tools/models/make_testset.py --media work/dl/media --out work/testset
+      - name: Package
+        run: |
+          mkdir -p dist
+          (cd work/dl && zip -q -r ../../dist/rife-weights.zip rife fetch-report.json)
+          (cd work/dl && zip -q -r ../../dist/sr-candidates.zip sr extras fetch-report.json)
+          (cd work && cp candidates.json ../dist/ && zip -q -r ../dist/testset.zip testset)
+          cp work/dl/fetch-report.json dist/
+          ls -la dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fetched
+          path: dist/
+          retention-days: 5
+
+  eval-sr:
+    needs: fetch
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v5
+        with:
+          name: fetched
+          path: dist
+      - name: Tools (CPU PyTorch)
+        run: |
+          python -m pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --quiet numpy pillow spandrel lpips
+      - name: Score upscalers (shard ${{ matrix.shard }} of 3)
+        run: |
+          mkdir -p work && cd work && unzip -q ../dist/sr-candidates.zip && unzip -q ../dist/testset.zip && cd ..
+          mkdir -p ~/.cache/torch/hub/checkpoints
+          cp work/extras/alexnet-owt-7be5be79.pth ~/.cache/torch/hub/checkpoints/ || echo "no AlexNet weights: LPIPS off"
+          python tools/models/eval_sr.py --models work/sr --testset work/testset \
+            --out sr-results-${{ matrix.shard }}.json --shard ${{ matrix.shard }}/3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sr-results-${{ matrix.shard }}
+          path: sr-results-${{ matrix.shard }}.json
+
+  publish:
+    needs: [fetch, eval-sr]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Merge results
+        run: |
+          python3 - <<'PY'
+          import glob, json
+          merged = {"crops": [], "models": []}
+          for f in sorted(glob.glob("dist/sr-results-*.json")):
+              d = json.load(open(f))
+              merged["crops"] = d["crops"]
+              merged["models"] += d["models"]
+          merged["models"].sort(key=lambda m: -(m.get("psnr_card") or 0))
+          json.dump(merged, open("dist/sr-results.json", "w"), indent=2)
+          print(f"{'model':<44} {'PSNR':>6} {'card':>6} {'SSIM':>6} {'LPIPS':>6} {'GFLOP':>8}")
+          for m in merged["models"]:
+              lp = f"{m['lpips_card']:.4f}" if m.get("lpips_card") is not None else "  -   "
+              print(f"{m['id']:<44} {m['psnr']:6.2f} {m['psnr_card']:6.2f} {m['ssim']:.4f} {lp} {m.get('gflops_1080p') or 0:8.1f}")
+          PY
+          rm -f dist/sr-results-*.json
+      - name: Publish to the draft release models-staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view models-staging >/dev/null 2>&1; then
+            gh release create models-staging --draft --target "$GITHUB_SHA" \
+              --title "models-staging (temporary, not a release)" \
+              --notes "Model candidates, open-licence benchmark footage and results for tools/models. Deleted once the defaults ship."
+          fi
+          gh release upload models-staging dist/* --clobber
+
+  trainset:
+    if: inputs.job == 'trainset'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Tools
+        run: |
+          python -m pip install --quiet numpy pillow
+          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+      - name: Cut the training set (never the benchmark frames)
+        run: python tools/models/make_trainset.py --sources tools/models/sources.json --out work/trainset
+      - name: Publish to the draft release models-staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          (cd work/trainset && zip -q -0 -r ../../dist/trainset.zip dataset trainset.json)
+          cp work/trainset/trainset.json dist/
+          ls -la dist
+          if ! gh release view models-staging >/dev/null 2>&1; then
+            gh release create models-staging --draft --target "$GITHUB_SHA" \
+              --title "models-staging (temporary, not a release)" \
+              --notes "Model candidates, open-licence benchmark footage and results for tools/models. Deleted once the defaults ship."
+          fi
+          gh release upload models-staging dist/* --clobber

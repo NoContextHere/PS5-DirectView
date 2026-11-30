@@ -60,11 +60,12 @@ tactics decide the real ms, and 2560x1440 costs about 1.8 times as much.
 Which model is the default for which GPU is decided by benchmarking, not by
 this table.
 
-**Default model.** With no file chosen, DirectView asks
-`RifeDefaultModelPath()` (`src/experimental/rife/RifeDefaultModel.cpp`) for the
-default model for this GPU and capture size (it gets compute capability, SM
-count, VRAM and GPU name). This build has no default yet, so the tab asks you
-to choose a file; the model catalog replaces that function.
+**Default model.** With no file chosen, DirectView picks the default for your
+GPU and frame size from `models\manifest.json` next to the exe: RIFE 4.25 lite
+on GTX 16 / RTX 20 and small RTX 30 cards, RIFE 4.25 on RTX 30, RIFE 4.25 heavy
+on RTX 40 / 50 up to 1080p, one step lighter on bigger frames. The benchmark
+behind those picks, the GPU classes and how to make your own model the default
+are in [MODELS.md](MODELS.md).
 
 ### 2.1 Use your own RIFE model
 
@@ -237,9 +238,9 @@ and docs, not from a run on your machine.
 
 ### 7.4 First run
 
-Experimental → RIFE: pick the `.onnx` (or leave it empty once a default model
-is installed), choose backend TensorRT, switch it on. The first time at a
-capture size on a GPU, DirectView builds the TensorRT engine in the
+Experimental → RIFE: pick the `.onnx` (or leave it empty to use the default
+model for your GPU, [MODELS.md](MODELS.md)), choose backend TensorRT, switch
+it on. The first time at a capture size on a GPU, DirectView builds the TensorRT engine in the
 background (the card says "First run at WxH ... building the TensorRT engine
 (N s so far)"; expect minutes, frames pass through meanwhile) and caches it
 in `%LOCALAPPDATA%\PS5DirectView\rife\`. The cache name contains the GPU,

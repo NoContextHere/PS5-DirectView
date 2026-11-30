@@ -27,3 +27,6 @@ __pycache__/
 *.onnx
 *.engine
 *.timing.cache
+# ...except the shipped default models and the checkpoints they are exported from (docs/MODELS.md)
+!models/**/*.onnx
+!tools/models/checkpoints/**/*.pth

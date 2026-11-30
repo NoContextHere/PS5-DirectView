@@ -1,0 +1,35 @@
+# Default NIRE x2 upscaler "large" for DirectView's GPU classes (docs/MODELS.md).
+# Trained on open-licence 4K film frames (Sintel, Tears of Steel; CC-BY 3.0)
+# cut by tools/models/make_trainset.py, never the benchmark frames. Runs on a
+# CPU (no GPU in the build machines), hence the small patches:
+#   python tools/nire/train.py --config tools/models/configs/default_large_x2.yaml --device cpu \
+#       --set data.root=<trainset>/dataset
+model:
+  preset: base
+  channels: 64
+  blocks: 6
+  scale: "2"
+  rep: true
+data:
+  root: dataset
+  game: open
+  val_sessions: ["open/sintel-3", "open/tos-3"]
+  lr_patch: 96
+  patches_per_frame: 4
+  val_max_frames: 16
+  val_crop: 256
+  workers: 3
+degrade:
+  jpeg_prob: 0.25          # cheap MJPEG capture cards (MS2109 class)
+  jpeg_quality: [80, 95]
+train:
+  batch_frames: 4
+  lr: 5.0e-4
+  steps: 6000
+  warmup_steps: 300
+  amp: false
+  ema: 0.999
+  val_every: 1000
+  save_every: 1000
+  log_every: 100
+  out: checkpoints/default_large_x2
