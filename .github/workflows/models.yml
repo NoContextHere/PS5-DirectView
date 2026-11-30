@@ -1,0 +1,61 @@
+name: Models
+
+# Fetches the default-model candidates and the open-licence benchmark footage,
+# and publishes them to the draft release "models-staging" so the research
+# scripts (tools/models/) can run anywhere. The build machines have full
+# internet; the hosts these files live on are not reachable from everywhere.
+on:
+  push:
+    branches: ['claude/project-thread-khjdix']
+    paths: ['tools/models/**', '.github/workflows/models.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Tools
+        run: |
+          python -m pip install --quiet numpy pillow gdown
+          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+
+      - name: Scan OpenModelDB for permissive real-time 2x upscalers
+        run: |
+          git clone --depth 1 https://github.com/OpenModelDB/open-model-database omdb
+          mkdir -p work
+          python tools/models/omdb_scan.py --db omdb --out work/candidates.json
+
+      - name: Download weights and footage
+        run: python tools/models/fetch.py --sources tools/models/sources.json --candidates work/candidates.json --out work/dl
+
+      - name: Cut the benchmark set
+        run: python tools/models/make_testset.py --media work/dl/media --out work/testset
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          (cd work/dl && zip -q -r ../../dist/rife-weights.zip rife fetch-report.json)
+          (cd work/dl && zip -q -r ../../dist/sr-candidates.zip sr fetch-report.json)
+          (cd work && cp candidates.json ../dist/ && zip -q -r ../dist/testset.zip testset)
+          cp work/dl/fetch-report.json dist/
+          ls -la dist
+
+      - name: Publish to the draft release models-staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view models-staging >/dev/null 2>&1; then
+            gh release create models-staging --draft --target "$GITHUB_SHA" \
+              --title "models-staging (temporary, not a release)" \
+              --notes "Model candidates and open-licence benchmark footage for tools/models. Deleted once the defaults are chosen."
+          fi
+          gh release upload models-staging dist/* --clobber
