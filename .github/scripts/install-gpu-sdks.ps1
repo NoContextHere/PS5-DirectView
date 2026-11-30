@@ -53,7 +53,10 @@ $manifest = Invoke-RestMethod -Uri "$redist/redistrib_$cudaVersion.json"
 
 $cudaRoot = Join-Path $Root "cuda-$cudaVersion"
 New-Item -ItemType Directory -Force $cudaRoot | Out-Null
-foreach ($name in 'cuda_nvcc', 'cuda_cudart', 'cuda_crt', 'cuda_cccl', 'libnvvm', 'cuda_nvrtc') {
+$wanted = @('cuda_nvcc', 'cuda_cudart', 'cuda_crt', 'libnvvm', 'cuda_nvrtc')
+$wanted += $manifest.PSObject.Properties.Name | Where-Object { $_ -match 'cccl' }
+Write-Host "Components: $($wanted -join ', ')"
+foreach ($name in $wanted) {
   $component = $manifest.$name
   if (-not $component) { Write-Host "  ($name not in this release, skipped)"; continue }
   $win = $component.'windows-x86_64'
@@ -67,6 +70,8 @@ foreach ($name in 'cuda_nvcc', 'cuda_cudart', 'cuda_crt', 'cuda_cccl', 'libnvvm'
   Copy-Item "$($inner.FullName)\*" $cudaRoot -Recurse -Force
   Remove-Item $zip, $tmp -Recurse -Force
 }
+# CMake's FindCUDAToolkit (13.x) expects include\cccl to exist.
+New-Item -ItemType Directory -Force "$cudaRoot\include\cccl" | Out-Null
 & "$cudaRoot\bin\nvcc.exe" --version
 if ($LASTEXITCODE -ne 0) { throw 'nvcc does not run' }
 

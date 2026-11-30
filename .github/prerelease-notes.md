@@ -4,7 +4,7 @@
 
 | File | What's in it |
 |---|---|
-| `PS5DirectView-…-windows-x64-nvidia.zip` | Everything, **with NIRE and RIFE compiled in** (@SDK_VERSIONS@). The TensorRT DLLs are in the zip next to the exe. Needs an NVIDIA GPU (Turing / RTX 20xx or newer) and driver **R580 or newer** for the NIRE/RIFE switches; the rest of the app runs without them. |
+| `PS5DirectView-…-windows-x64-nvidia.zip` | Everything, **with NIRE and RIFE compiled in** (@SDK_VERSIONS@). The TensorRT DLLs are in the zip next to the exe. Packaged for an **RTX 20xx (Turing)** card such as the RTX 2070 Super, with NVIDIA driver **R580 or newer** for the NIRE/RIFE switches. The rest of the app runs without them. |
 | `PS5DirectView-…-windows-x64.zip` | Standard build without NIRE/RIFE (the Experimental tab says "not in this build"). Use it if the NVIDIA build won't start. |
 
 Unzip the whole folder somewhere (keep the DLLs next to `PS5DirectView.exe`) and run the exe. Windows SmartScreen may warn because the exe is unsigned: More info → Run anyway.

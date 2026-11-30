@@ -84,8 +84,10 @@ jobs:
           Copy-Item test-1080p60.mp4 $name
           Copy-Item tools -Destination "$name\tools" -Recurse
           # TensorRT runtime + builder DLLs (redistributable under NVIDIA's TensorRT license).
+          # Only the Turing (sm75, RTX 20xx) builder resource and the PTX fallback are
+          # shipped: all GPU architectures together are over 2 GB, the release asset limit.
           Get-ChildItem $env:TENSORRT_BIN -Filter '*.dll' |
-            Where-Object { $_.Name -match '^(nvinfer_11|nvonnxparser_11|nvinfer_builder_resource.*)\.dll$' } |
+            Where-Object { $_.Name -match '^(nvinfer_11|nvonnxparser_11|nvinfer_builder_resource_sm75_11|nvinfer_builder_resource_ptx_11)\.dll$' } |
             ForEach-Object { Write-Host "  + $($_.Name) $([math]::Round($_.Length/1MB)) MB"; Copy-Item $_.FullName $name }
           if (-not (Test-Path "$name\nvinfer_11.dll")) { throw 'nvinfer_11.dll was not packaged' }
           Compress-Archive -Path $name -DestinationPath "$name.zip" -CompressionLevel Optimal
