@@ -222,6 +222,18 @@ if(PS5DV_WIN)
   target_compile_options(ExperimentalTests PRIVATE /EHsc /utf-8)
 endif()
 
+# RIFE scheduling and model-sidecar checks (portable, no GPU or SDKs needed).
+add_executable(RifePacingTests EXCLUDE_FROM_ALL tests/RifePacingTests.cpp)
+target_include_directories(RifePacingTests PRIVATE src)
+target_compile_features(RifePacingTests PRIVATE cxx_std_20)
+
+add_executable(NireTests EXCLUDE_FROM_ALL tests/NireTests.cpp)
+target_include_directories(NireTests PRIVATE src)
+target_compile_features(NireTests PRIVATE cxx_std_20)
+if(PS5DV_WIN)
+  target_compile_options(NireTests PRIVATE /EHsc /utf-8)
+endif()
+
 add_executable(FrameGenerationTests EXCLUDE_FROM_ALL tests/FrameGenerationTests.cpp)
 target_include_directories(FrameGenerationTests PRIVATE src)
 target_compile_features(FrameGenerationTests PRIVATE cxx_std_20)
