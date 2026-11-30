@@ -7,11 +7,17 @@
 
 Writes <out>/last.pth, <out>/best.pth (by validation PSNR on unseen sessions),
 <out>/log.csv and <out>/config.yaml. Run check_dataset.py first.
+
+With train.ema > 0 (default 0.999) an exponential moving average of the
+weights is kept next to the trained weights. Validation, best.pth and the
+exported model use the averaged weights, which are smoother and usually a bit
+better than the last step's; the raw weights are kept for --resume.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import math
 import random
@@ -47,6 +53,7 @@ def gpu_memory(device: torch.device) -> dict:
 
 @torch.no_grad()
 def validate(model, loader, device, amp: bool) -> dict:
+    was_training = model.training
     model.eval()
     p_model, p_base, s_model, s_base, n = 0.0, 0.0, 0.0, 0.0, 0
     for lr, hr, _ in loader:
@@ -59,9 +66,27 @@ def validate(model, loader, device, amp: bool) -> dict:
         s_model += ssim_8bit(out, hr)
         s_base += ssim_8bit(base, hr)
         n += 1
-    model.train()
+    model.train(was_training)
     n = max(1, n)
     return {"psnr": p_model / n, "psnr_bilinear": p_base / n, "ssim": s_model / n, "ssim_bilinear": s_base / n}
+
+
+class Ema:
+    """Exponential moving average of a model's weights (BasicSR-style, with a short warm-up)."""
+
+    def __init__(self, model: torch.nn.Module, decay: float):
+        self.decay = decay
+        self.model = copy.deepcopy(model).eval()
+        for p in self.model.parameters():
+            p.requires_grad_(False)
+
+    @torch.no_grad()
+    def update(self, model: torch.nn.Module, step: int) -> None:
+        d = min(self.decay, (1 + step) / (10 + step))
+        for e, p in zip(self.model.parameters(), model.parameters()):
+            e.lerp_(p.detach(), 1.0 - d)
+        for e, b in zip(self.model.buffers(), model.buffers()):
+            e.copy_(b)
 
 
 def lr_at(step: int, base: float, warmup: int, total: int) -> float:
@@ -120,6 +145,8 @@ def main() -> int:
     criterion = NireLoss(**cfg["loss"]).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=tc["lr"], weight_decay=tc["weight_decay"], betas=(0.9, 0.99))
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
+    ema_decay = float(tc.get("ema", 0.0) or 0.0)
+    ema = Ema(model, ema_decay) if ema_decay > 0 else None
 
     step, best = 0, -1.0
     last = out / "last.pth"
@@ -128,20 +155,30 @@ def main() -> int:
             print(f"error: --resume but {last} does not exist", file=sys.stderr)
             return 2
         ck = torch.load(last, map_location=device, weights_only=False)
-        if ck["model_config"] != mcfg.to_dict():
-            print("error: checkpoint architecture differs from config", file=sys.stderr)
+        ck_cfg = ModelConfig.from_dict(ck["model_config"])
+        if ck_cfg.to_dict() != mcfg.to_dict():
+            hint = (f" (it was trained with rep={str(ck_cfg.rep).lower()}; add --set model.rep={str(ck_cfg.rep).lower()})"
+                    if ck_cfg.rep != mcfg.rep else "")
+            print(f"error: checkpoint architecture differs from config{hint}", file=sys.stderr)
             return 2
-        model.load_state_dict(ck["model"])
+        model.load_state_dict(ck.get("model_raw", ck["model"]))
+        if ema is not None:
+            ema.model.load_state_dict(ck["model"] if ck.get("ema") else model.state_dict())
         opt.load_state_dict(ck["optimizer"])
         scaler.load_state_dict(ck["scaler"])
         step, best = ck["step"], ck.get("best_psnr", -1.0)
         print(f"resumed at step {step}, best PSNR {best:.3f}")
 
     def save(path: Path, metrics: dict | None = None):
+        # "model" is what export/evaluate use: the averaged weights when EMA is on.
         tmp = path.with_suffix(".tmp")
-        torch.save({"model": model.state_dict(), "optimizer": opt.state_dict(), "scaler": scaler.state_dict(),
-                    "step": step, "best_psnr": best, "model_config": mcfg.to_dict(), "config": cfg,
-                    "metrics": metrics or {}, "val_sessions": val_names, "trained": True}, tmp)
+        state = {"model": (ema.model if ema is not None else model).state_dict(), "ema": ema is not None,
+                 "optimizer": opt.state_dict(), "scaler": scaler.state_dict(),
+                 "step": step, "best_psnr": best, "model_config": mcfg.to_dict(), "config": cfg,
+                 "metrics": metrics or {}, "val_sessions": val_names, "trained": True}
+        if ema is not None:
+            state["model_raw"] = model.state_dict()
+        torch.save(state, tmp)
         tmp.replace(path)
 
     log_path = out / "log.csv"
@@ -186,6 +223,8 @@ def main() -> int:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), tc["grad_clip"])
             scaler.step(opt)
             scaler.update()
+            if ema is not None:
+                ema.update(model, step)
             step += 1
 
             if step % tc["log_every"] == 0 or step == steps:
@@ -196,7 +235,7 @@ def main() -> int:
                 log.writerow([step, opt.param_groups[0]["lr"], loss_acc, parts_acc, "", "", "", mem.get("peak_mb", ""),
                               time.time() - t0])
             if step % tc["val_every"] == 0 or step == steps:
-                m = validate(model, val_dl, device, amp)
+                m = validate(ema.model if ema is not None else model, val_dl, device, amp)
                 print(f"  validation (unseen sessions): PSNR {m['psnr']:.3f} dB vs bilinear {m['psnr_bilinear']:.3f}, "
                       f"SSIM {m['ssim']:.4f} vs {m['ssim_bilinear']:.4f}", flush=True)
                 log.writerow([step, "", "", "", m["psnr"], m["psnr_bilinear"], m["ssim"], "", time.time() - t0])

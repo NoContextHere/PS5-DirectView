@@ -54,6 +54,18 @@ inline std::vector<Tile> PlanTiles(int width, int height, int tile, int margin, 
     return tiles;
 }
 
+struct Size { int w = 0, h = 0; };
+
+// PlanTiles cuts square tiles of side T to the frame, so every tile it makes is
+// {min(T, width), min(T, height)}. Returns the T that makes tiles of exactly
+// `shape` for a `frame`-sized input, or 0 when no T does (e.g. a fixed-size
+// model whose input is not square and not cut by the frame edge).
+inline int TileSideForShape(Size shape, Size frame, int align) {
+    const int side = std::max(shape.w, shape.h);
+    if (shape.w <= 0 || shape.h <= 0 || align <= 0 || shape.w % align || shape.h % align) return 0;
+    return std::min(side, frame.w) == shape.w && std::min(side, frame.h) == shape.h ? side : 0;
+}
+
 // Scale is shuffle / unshuffle, e.g. 3/2 for 1440p -> 2160p.
 struct Scale {
     int num = 1, den = 1;
@@ -64,8 +76,6 @@ inline int RoundUp(int v, int multiple) { return multiple <= 1 ? v : (v + multip
 
 inline int Gcd(int a, int b) { while (b) { const int t = a % b; a = b; b = t; } return a < 0 ? -a : a; }
 inline int Lcm(int a, int b) { return a / Gcd(a, b) * b; }
-
-struct Size { int w = 0, h = 0; };
 
 // The output size: the model's native size, or, when that is bigger than the
 // box (e.g. a x2 model on 1440p gives 5120x2880 for a 4K box), the largest

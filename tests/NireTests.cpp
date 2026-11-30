@@ -83,6 +83,17 @@ static void SidecarTests() {
     Check(std::fabs(-1.0f * m.OutScale() + m.OutBias()) < 1e-6f && std::fabs(1.0f * m.OutScale() + m.OutBias() - 1.0f) < 1e-6f,
           "-1..1 output convention");
 
+    // Exactly what tools/nire/import_model.py writes (null, nested objects, floats as 2.0).
+    const char* imported = R"({
+  "schema": 2, "kind": "upscaler", "name": "Some x2", "scale": 2.0, "input_multiple": 1,
+  "receptive_radius": 3, "color_order": "bgr", "input_range": [-1.0, 1.0], "output_range": [-1.0, 1.0],
+  "precision": "fp32", "trained": true, "fixed_input_size": null, "imported_from": "imp.onnx",
+  "probe": {"smooth_image_psnr_db": 151.39, "receptive_field_reaches_edge": false}, "license": "MIT"
+})";
+    Check(nire::ParseModelInfo(imported, m).empty() && m.scale == 2 && m.inputMultiple == 1 &&
+          m.receptiveRadius == 3 && m.bgr && m.inBlack == -1.0f && m.outWhite == 1.0f && m.warnings.empty(),
+          "import_model.py sidecar parses");
+
     Check(!nire::ParseModelInfo(R"({"kind": "frame-generation"})", m).empty(), "a frame-generation sidecar is refused");
     Check(!nire::ParseModelInfo(R"({"color_order": "rgba"})", m).empty(), "bad colour order refused");
     Check(!nire::ParseModelInfo(R"({"input_range": [1, 1]})", m).empty(), "empty value range refused");
@@ -121,6 +132,19 @@ static void CacheNameTests() {
 }
 
 // ------------------------------------------------------------ output size + resampling
+
+static void TileShapeTests() {
+    using nire::TileSideForShape;
+    Check(TileSideForShape({512, 512}, {1920, 1080}, 2) == 512, "square tile inside the frame");
+    Check(TileSideForShape({1536, 1080}, {1920, 1080}, 2) == 1536, "tile taller than the frame is cut to it");
+    Check(TileSideForShape({1920, 512}, {1920, 1080}, 2) == 0, "a strip as wide as the frame isn't a PlanTiles tile");
+    Check(TileSideForShape({64, 48}, {1920, 1080}, 1) == 0, "fixed non-square model input can't be tiled");
+    Check(TileSideForShape({1536, 1536}, {1920, 1080}, 2) == 0, "tile bigger than the frame can't run");
+    Check(TileSideForShape({510, 510}, {1920, 1080}, 4) == 0, "tile not a multiple of the model's input multiple");
+    // Whatever side it returns, PlanTiles really makes tiles of that shape.
+    for (const auto& t : nire::PlanTiles(1920, 1080, TileSideForShape({1536, 1080}, {1920, 1080}, 2), 16, 2))
+        Check(t.srcW == 1536 && t.srcH == 1080, "PlanTiles agrees with TileSideForShape");
+}
 
 static void FitTests() {
     auto fit = [](int w, int h, int ew, int eh) { const auto s = nire::FitWithin(w, h, 3840, 2160); return s.w == ew && s.h == eh; };
@@ -253,6 +277,7 @@ static void ResampleTests() {
 int main() {
     JsonTests();
     SidecarTests();
+    TileShapeTests();
     CacheNameTests();
     FitTests();
     ResampleTests();

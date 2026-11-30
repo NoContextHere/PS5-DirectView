@@ -535,10 +535,9 @@ private:
             const Shape s = engineShape_;
             if (s == padded_) {
                 tiled = false;
-            } else if (s.w <= padded_.w && s.h <= padded_.h &&
-                       (s.w == s.h || s.w == padded_.w || s.h == padded_.h) && s.w % align_ == 0 && s.h % align_ == 0) {
+            } else if (const int side = nire::TileSideForShape({s.w, s.h}, {padded_.w, padded_.h}, align_)) {
                 tiled = true;
-                tile = std::max(s.w, s.h);
+                tile = side;
             } else if (!staticEngine_) {
                 planWaiting_ = true; // StartLoad for the right shape is already running or queued
                 planKey_ = key;
