@@ -24,6 +24,7 @@ Interpolation adds delay and does not change the console game's rendering FPS.
   latency bar, and a 60-second latency sparkline. The top bar shows live FPS / latency pills.
 - The "no signal" screen shows which step is missing: device, capture, or HDMI signal.
 - Developer map of the frame path and the experimental hooks: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- NIRE neural upscaler (build, train your own game models, limits on an RTX 2070 Super): [docs/NIRE.md](docs/NIRE.md).
 
 **Video**
 - Shows the capture card full screen (or windowed) using Direct3D 11.

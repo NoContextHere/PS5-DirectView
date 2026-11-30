@@ -277,8 +277,7 @@ private:
 
     void EnsureTextures(const StageFrame& f) {
         if (prev_ && texW_ == f.width && texH_ == f.height) {
-            if (!cur_ || cur_->Texture() != f.texture)
-                cur_ = std::make_unique<dvtrt::RegisteredTexture>(f.texture, dvtrt::RegisteredTexture::Access::ReadOnly);
+            if (!cur_ || cur_->Texture() != f.texture) RegisterCurrent(f.texture);
             return;
         }
         ReleaseInterop();
@@ -297,12 +296,21 @@ private:
         texW_ = f.width; texH_ = f.height;
         prev_ = std::make_unique<dvtrt::RegisteredTexture>(prevTex_.Get(), dvtrt::RegisteredTexture::Access::ReadOnly);
         out_ = std::make_unique<dvtrt::RegisteredTexture>(outTex_.Get(), dvtrt::RegisteredTexture::Access::WriteDiscard);
-        cur_ = std::make_unique<dvtrt::RegisteredTexture>(f.texture, dvtrt::RegisteredTexture::Access::ReadOnly);
+        RegisterCurrent(f.texture);
         havePrev_ = false;
     }
 
+    // The renderer releases rgbTexture_ before it calls Reset(), so hold our
+    // own reference for as long as the CUDA registration exists.
+    void RegisterCurrent(ID3D11Texture2D* texture) {
+        cur_.reset();
+        curRef_ = texture;
+        cur_ = std::make_unique<dvtrt::RegisteredTexture>(texture, dvtrt::RegisteredTexture::Access::ReadOnly);
+    }
+
     void ReleaseInterop() {
-        cur_.reset(); prev_.reset(); out_.reset();
+        cur_.reset(); prev_.reset(); out_.reset(); // unregister before the textures go
+        curRef_.Reset();
         prevSrv_.Reset(); prevTex_.Reset(); outSrv_.Reset(); outTex_.Reset();
         texW_ = texH_ = 0;
         havePrev_ = false;
@@ -450,7 +458,7 @@ private:
     size_t freeBefore_ = 0;
     double vramMB_ = 0;
 
-    ComPtr<ID3D11Texture2D> prevTex_, outTex_;
+    ComPtr<ID3D11Texture2D> prevTex_, outTex_, curRef_;
     ComPtr<ID3D11ShaderResourceView> prevSrv_, outSrv_;
     std::unique_ptr<dvtrt::RegisteredTexture> cur_, prev_, out_;
     unsigned texW_ = 0, texH_ = 0;
