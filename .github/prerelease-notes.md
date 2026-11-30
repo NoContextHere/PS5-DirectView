@@ -13,7 +13,7 @@ Unzip the whole folder somewhere (keep the DLLs next to `PS5DirectView.exe`) and
 
 - Modern settings UI with an **Experimental** tab
 - **NIRE** neural upscaler (TensorRT)
-- **RIFE 4.26** frame generation, 30 → 60 (TensorRT)
+- **RIFE** frame generation with any RIFE 4.22–4.26 model, 30 → 60 (and 60 → 120 on 120 Hz+ displays), TensorRT
 - Session logs and crash/hang dumps: `%LOCALAPPDATA%\PS5DirectView\logs` and `…\crashes`. F9 opens the logs, Ctrl+F9 toggles verbose logging.
 - Code cleanup
 
@@ -21,7 +21,7 @@ Unzip the whole folder somewhere (keep the DLLs next to `PS5DirectView.exe`) and
 
 Both switches start **off** every launch. They need a model file you make on your PC; none is shipped:
 
-- **RIFE**: export the ONNX once with `tools\rife` (in the zip), see `docs\RIFE-FRAME-GENERATION.md` section 4.2. Select the `.onnx` in the Experimental tab; the first run builds a TensorRT engine for your GPU (takes a while, then it's cached).
+- **RIFE**: export the ONNX once with `tools\rife` (in the zip), see `docs\RIFE-FRAME-GENERATION.md` section 7.2. Select the `.onnx` in the Experimental tab; the first run builds a TensorRT engine for your GPU (takes a while, then it's cached).
 - **NIRE**: there are no trained weights yet. Train and export with `tools\nire`, see `docs\NIRE.md`.
 
 ## Not verified
