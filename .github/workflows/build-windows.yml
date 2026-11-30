@@ -19,7 +19,7 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Build tests
-        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests --parallel
+        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests RifePacingTests --parallel
 
       - name: Input tests
         run: build\Release\InputTests.exe
@@ -32,6 +32,9 @@ jobs:
 
       - name: NIRE tests
         run: build\Release\NireTests.exe
+
+      - name: RIFE pacing tests
+        run: build\Release\RifePacingTests.exe
 
       - name: Upload exe
         uses: actions/upload-artifact@v7

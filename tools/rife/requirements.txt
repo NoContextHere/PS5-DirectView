@@ -1,0 +1,8 @@
+# Versions this export was tested with (CPU, Linux, 2026-11-30). Newer
+# versions will likely work; the export uses the classic TorchScript ONNX
+# exporter (dynamo=False) at opset 17.
+torch==2.15.0
+onnx==1.23.2
+onnxruntime==1.32.0   # validate_onnx.py; use onnxruntime-gpu to validate on CUDA
+numpy==2.5.5
+pillow                # only for validate_onnx.py --frames
