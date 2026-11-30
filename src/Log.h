@@ -64,20 +64,14 @@ void CopyRecent(std::size_t maxLines, Sink sink, void* user) noexcept;
 bool WriteCrashNotice(const char* text, int timeoutMs) noexcept;
 
 // Paths (empty before Init on platforms without a log folder).
-#ifdef _WIN32
 using PathString = std::wstring;
-#else
-using PathString = std::string;
-#endif
 PathString DataDirectory();   // %LOCALAPPDATA%\PS5DirectView
 PathString LogDirectory();    // ...\logs
 PathString CrashDirectory();  // ...\crashes
 PathString CurrentLogPath();
 
-#ifdef _WIN32
 std::string Utf8(const std::wstring& text);
 std::string Utf8(const wchar_t* text);
-#endif
 
 } // namespace dvlog
 

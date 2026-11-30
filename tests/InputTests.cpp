@@ -4,21 +4,9 @@
 #include "InputSettings.h"
 #include "MouseTranslator.h"
 
-#ifdef _WIN32
 #include <windows.h>
 constexpr InputCode kKeyW = 'W', kKeyA = 'A', kKeyS = 'S', kKeyD = 'D';
 constexpr InputCode kKeyQ = 'Q', kKeyR = 'R', kKeyE = 'E';
-#else
-// Carbon kVK_* values (same values InputSettings.cpp uses in mac_vk).
-// Reused here so the test can name default bindings portably.
-#define VK_LSHIFT   0x38
-#define VK_LCONTROL 0x3B
-#define VK_SPACE    0x31
-#define VK_F8       0x64
-#define VK_ESCAPE   0x35
-constexpr InputCode kKeyW = 0x0D, kKeyA = 0x00, kKeyS = 0x01, kKeyD = 0x02;
-constexpr InputCode kKeyQ = 0x0C, kKeyR = 0x0F, kKeyE = 0x0E;
-#endif
 
 #include <chrono>
 #include <cmath>

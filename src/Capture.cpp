@@ -1,6 +1,5 @@
 #include "Capture.h"
 
-#ifdef _WIN32
 #include "Diagnostics.h"
 #include "Log.h"
 #include <avrt.h>
@@ -707,5 +706,3 @@ void CaptureService::Worker(std::wstring link) {
     running_ = false;
     CoUninitialize();
 }
-
-#endif // _WIN32

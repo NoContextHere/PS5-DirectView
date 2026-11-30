@@ -7,16 +7,13 @@
 #include <functional>
 #include <memory>
 
-#ifdef _WIN32
   #include <windows.h>
   #include <d2d1_1.h>
   #include <d3d11.h>
   #include <dxgi1_5.h>
   #include <mfapi.h>
   #include <wrl/client.h>
-#endif
 
-#ifdef _WIN32
 
 class D3DRenderer {
 public:
@@ -142,53 +139,3 @@ private:
     ID3D11ShaderResourceView* presentOverride_ = nullptr;
 };
 
-#else
-
-// macOS renderer: Metal-backed. Opaque pimpl; `MetalView` is set by Ui_Mac.
-class D3DRenderer {
-public:
-    D3DRenderer();
-    ~D3DRenderer();
-    D3DRenderer(const D3DRenderer&) = delete;
-    D3DRenderer& operator=(const D3DRenderer&) = delete;
-
-    // Takes an NSView* (actually MTKView*). Bridged as void* for header purity.
-    void Initialize(void* metalView);
-    void Resize(unsigned width, unsigned height);
-    void ResetVideo();
-    void Render(const VideoFrame& frame);
-    void Redraw();
-    void SetFrameGeneration(bool enabled) { if (frameGeneration_ != enabled) { frameGeneration_ = enabled; cadence_.Reset(); } }
-    bool FrameGeneration() const { return frameGeneration_; }
-    void SetFsrUpscaling(bool enabled) { fsrUpscaling_ = enabled; }
-    bool FsrUpscaling() const { return fsrUpscaling_; }
-
-    // Mac overlay: free-form draw callback into a CoreGraphics context
-    // layered over the Metal swap chain. (See Renderer_Mac.mm for size.)
-    struct Rect { float left, top, right, bottom; };
-    using OverlayFn = std::function<void(void* cgContext, const Rect& videoRect)>;
-    void SetOverlay(OverlayFn fn) { overlay_ = std::move(fn); }
-
-    void SetDpi(float dpi) { dpi_ = dpi; }
-    float Dpi() const { return dpi_; }
-    bool HasImage() const { return hasImage_; }
-    void SetVSync(bool enabled) { vsync_ = enabled; }
-    void SetRangeOverride(int mode) { rangeOverride_ = mode; }
-    void SetSharpness(float amount) { sharpness_ = amount; }
-
-private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-    OverlayFn overlay_;
-    float dpi_ = 96.0f;
-    bool fsrUpscaling_ = false;
-    bool frameGeneration_ = false;
-    FrameGenerationCadence cadence_;
-    bool hasImage_ = false;
-    bool vsync_ = true;
-    int rangeOverride_ = 0;
-    float sharpness_ = 0.5f;
-    friend struct Impl;
-};
-
-#endif

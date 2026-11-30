@@ -11,9 +11,7 @@
 #include <mutex>
 #include <thread>
 
-#ifdef _WIN32
   #include <windows.h>
-#endif
 
 struct InputStats {
     double mouseHz = 0;
@@ -23,7 +21,6 @@ struct InputStats {
     double tickJitterUs = 0;
 };
 
-#ifdef _WIN32
 
 class InputManager {
 public:
@@ -90,41 +87,3 @@ private:
     double lastTickMs_ = 0;
 };
 
-#else
-
-// macOS InputManager: CGEventTap + IOHID based. The main window pointer is an
-// NSWindow* bridged through void*. PadSink called off the CFRunLoop thread.
-class InputManager {
-public:
-    using PadSink = std::function<void(const PadState&)>;
-    // Mac posts kReleasedNotification via NSNotificationCenter instead of WM_APP.
-    static constexpr int kReleasedByKey = 1;
-    static constexpr int kReleasedByFocus = 0;
-    using ReleaseSink = std::function<void(int reason)>;
-
-    InputManager();
-    ~InputManager();
-    InputManager(const InputManager&) = delete;
-    InputManager& operator=(const InputManager&) = delete;
-
-    void Start(void* nsWindow, PadSink sink, ReleaseSink onRelease = {});
-    void Stop();
-
-    void SetSettings(const InputSettings& settings);
-    void SetCaptured(bool captured);
-    bool Captured() const { return captured_.load(); }
-
-    PadState CurrentPad() const;
-    InputStats Stats() const;
-
-private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-    std::atomic<bool> captured_{false};
-    mutable std::mutex statsMutex_;
-    PadState current_;
-    InputStats stats_;
-    friend struct Impl;
-};
-
-#endif

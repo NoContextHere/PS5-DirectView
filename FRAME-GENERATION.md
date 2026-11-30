@@ -5,9 +5,9 @@ image-based motion interpolator. Neither changes PS5 game simulation or renderin
 
 ## Controls
 
-Windows: open Settings (Tab), Picture. F6 toggles FSR 1 EASU; F7 toggles motion
-interpolation. macOS: View > FSR 1 Spatial Upscaling (Command-U), or View > Motion
-Interpolation (Command-G). Both options start off each launch.
+F6 toggles FSR 1 EASU (also in Settings, Tab > Video & audio). F7 toggles the
+30-in-60 motion interpolation (also in the Experimental tab, X). The interpolation
+starts off each launch.
 
 Use interpolation only for steady 30 fps content carried in a 59.94/60 Hz capture
 feed. Leave the console/capture output at 60 Hz. A 60 Hz output already has room
@@ -21,8 +21,8 @@ The explicit 30-in-60 mode samples alternating captured frames. It estimates
 bidirectional image motion on a 16-pixel grid with a +/-32-pixel search and
 one-pixel refinement. It warps the two real images towards their midpoint and
 rejects locally inconsistent matches, using the current image there. The next
-capture tick presents the real endpoint. All image processing stays on the GPU,
-using D3D11 on Windows and Metal on macOS. Frame-sequence gaps reseed history;
+capture tick presents the real endpoint. All image processing stays on the GPU
+(Direct3D 11). Frame-sequence gaps reseed history;
 capture formats outside 59-61 fps pass through. The capture FPS counter still
 counts received video frames, not unique game frames or generated frames.
 
@@ -49,17 +49,16 @@ path remains active. The port preserves AMD's 12-tap EASU kernel with native
 without RCAS; the existing sharpening control applies to the non-EASU path.
 This is spatial upscaling, not FSR 2/3/4 temporal reconstruction or frame generation.
 
-DLSS Super Resolution/Frame Generation, temporal FSR and MetalFX interpolation
-expect engine resources such as depth and motion vectors, unavailable in an HDMI
-capture. No DLSS option is advertised or implemented. An RTX 5080 can run this
-D3D11 image-based interpolator, as can other compatible GPUs. The Metal source
-is provided for Macs, without requiring NVIDIA hardware.
+DLSS Super Resolution/Frame Generation and temporal FSR expect engine resources
+such as depth and motion vectors, unavailable in an HDMI capture. No DLSS option is
+advertised or implemented. Any Direct3D 11 GPU can run this image-based
+interpolator; it does not need NVIDIA hardware. For AI frame generation on NVIDIA
+cards see RIFE in docs/RIFE-FRAME-GENERATION.md.
 
 ## Build and validation
 
-Build Windows with the existing CMake / Visual Studio instructions. Build Mac
-using README-MACOS.md on a Mac with Xcode. No additional runtime SDKs or downloads
-are required. The AMD reference headers and license notice are under
+Build with the CMake / Visual Studio instructions in README.md. No additional
+runtime SDKs or downloads are required. The AMD reference headers and license notice are under
 third_party/fsr1; the adapted EASU kernels are embedded in the renderer sources.
 
 Targets FrameGenerationTests (portable) and RendererFrameGenerationTests
@@ -68,8 +67,5 @@ FSR presentation, and disabling the feature. InputTests checks the existing
 input path. Windows shaders also compile at runtime.
 
 Windows release build, shader compilation and synthetic D3D11 tests were run.
-macOS compilation, Metal shader compilation and live capture testing were not
-available in this Windows environment. Treat the Mac implementation as unverified
-until built and tested on a Mac.
 
 Reference: https://github.com/GPUOpen-Effects/FidelityFX-FSR

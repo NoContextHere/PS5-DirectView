@@ -10,8 +10,6 @@
 #include "experimental/nire/NireStage.h"
 #include "experimental/rife/RifeStage.h"
 
-#ifdef _WIN32
-
 #include <windows.h>
 #include <windowsx.h>
 #include <commdlg.h>
@@ -1327,5 +1325,3 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     dvlog::Shutdown();
     return code;
 }
-
-#endif // _WIN32
