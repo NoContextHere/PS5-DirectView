@@ -88,6 +88,23 @@ def unpack_zip(path: Path, want_ext: tuple[str, ...], target: Path) -> Path:
     return target
 
 
+def list_frames(index_url: str, depth: int = 0) -> list[str]:
+    """Image files in an Apache-style directory index (one level of subfolders)."""
+    req = urllib.request.Request(index_url, headers=UA)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        html = r.read().decode("utf-8", "replace")
+    hrefs = [h for h in re.findall(r'href="([^"?#]+)"', html) if not h.startswith(("/", "..", "http"))]
+    files = sorted(index_url + h for h in hrefs if h.lower().endswith((".tif", ".tiff", ".png", ".exr")))
+    if files or depth > 0:
+        return files
+    subdirs = sorted(h for h in hrefs if h.endswith("/"))
+    found: list[str] = []
+    step = max(1, len(subdirs) // 8)
+    for d in subdirs[::step]:
+        found += list_frames(index_url + d, depth + 1)
+    return sorted(found)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sources", required=True)
@@ -157,6 +174,36 @@ def main() -> int:
             except Exception as e:  # noqa: BLE001
                 report["failed"].append({"kind": "media", "id": m["id"], "error": str(e)})
                 print(f"FAILED media {m['id']}: {e}")
+
+    if not args.skip_media:
+        for fr in src.get("frames", []):
+            dest_dir = out / "media" / fr["id"]
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                names = list_frames(fr["index"])
+                if not names:
+                    raise RuntimeError("no frame files in the index")
+                step = len(names) / fr["count"]
+                picks = [names[int(step * (i + 0.5))] for i in range(fr["count"])]
+                print(f"       {fr['id']}: {len(names)} frames listed, fetching {len(picks)}")
+                for url in picks:
+                    http_get(url, dest_dir / url.rsplit("/", 1)[1], 400 << 20)
+                report["ok"].append({"kind": "frames", "id": fr["id"], "file": str(dest_dir.relative_to(out)),
+                                     "url": fr["index"], "count": len(picks), "license": fr["license"]})
+                print(f"ok     frames {fr['id']:<47} {len(picks)} frames  {fr['license']}")
+            except Exception as e:  # noqa: BLE001
+                report["failed"].append({"kind": "frames", "id": fr["id"], "error": str(e)})
+                print(f"FAILED frames {fr['id']}: {e}")
+
+    for x in src.get("extras", []):
+        dest = out / "extras" / x["file"]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            url = fetch_one([x["url"]], dest, 400 << 20)
+            record("extra", x["id"], dest, url, x["license"])
+        except Exception as e:  # noqa: BLE001
+            report["failed"].append({"kind": "extra", "id": x["id"], "error": str(e)})
+            print(f"FAILED extra {x['id']}: {e}")
 
     (out / "fetch-report.json").write_text(json.dumps(report, indent=2))
     print(f"\n{len(report['ok'])} fetched, {len(report['failed'])} failed. Report: {out / 'fetch-report.json'}")

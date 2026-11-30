@@ -6,7 +6,8 @@
   testset/fg/<clip>_<n>/{0,1,2}.png   three consecutive frames of 60 fps footage
                                        (1920x1080). RIFE gets 0 and 2 and must
                                        produce 1: exactly DirectView's 30 -> 60 job.
-  testset/sr/<clip>_<n>_hr.png        1024x1024 crop of a 4K frame
+  testset/sr/<clip>_<n>_hr.png        1024x1024 crop of a 4K frame (the most detailed
+                                       part of it), from 4K video or 4K stills
   testset/sr/<clip>_<n>_lr.png        the same crop at 512x512 (area downscale,
                                        like a capture card scaling 4K to 1080p)
   testset/sr/<clip>_<n>_lr_card.png   ...plus 4:2:0 chroma and JPEG q90, like the
@@ -75,7 +76,7 @@ def main() -> int:
     ap.add_argument("--media", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--fg-count", type=int, default=24)
-    ap.add_argument("--sr-count", type=int, default=16)
+    ap.add_argument("--sr-count", type=int, default=10, help="crops from the 4K video")
     args = ap.parse_args()
     media, out = Path(args.media), Path(args.out)
     (out / "fg").mkdir(parents=True, exist_ok=True)
@@ -98,23 +99,41 @@ def main() -> int:
             index["fg"].append({"name": name, "source": src.name, "time": round(t, 3)})
             print("fg", name)
 
-    sr_sources = [p for p in (media / "bbb_2160p60.mp4", media / "sintel_4k.mkv") if p.exists()]
-    for src in sr_sources:
-        d = duration(src)
-        n = args.sr_count // max(1, len(sr_sources))
-        for i in range(n):
-            t = d * (0.08 + 0.84 * i / max(1, n - 1))
+    def add_crop(img: Image.Image, name: str, source: str, where) -> None:
+        hr = busiest_crop(img, 1024)
+        lr = hr.resize((512, 512), Image.BOX)
+        hr.save(out / "sr" / f"{name}_hr.png")
+        lr.save(out / "sr" / f"{name}_lr.png")
+        card_degrade(lr).save(out / "sr" / f"{name}_lr_card.png")
+        index["sr"].append({"name": name, "source": source, "at": where})
+        print("sr", name)
+
+    # 4K video: spread crops over the clip, skipping positions that don't decode.
+    for src in [p for p in (media / "bbb_2160p60.mp4",) if p.exists()]:
+        d, got = duration(src), 0
+        tries = args.sr_count * 2
+        for i in range(tries):
+            if got >= args.sr_count:
+                break
+            t = d * (0.05 + 0.9 * i / max(1, tries - 1))
             imgs = frames_at(src, t, 1)
             if not imgs or imgs[0].width < 3000:
                 continue
-            hr = busiest_crop(imgs[0], 1024)
-            lr = hr.resize((512, 512), Image.BOX)
-            name = f"{src.stem}_{i:02d}"
-            hr.save(out / "sr" / f"{name}_hr.png")
-            lr.save(out / "sr" / f"{name}_lr.png")
-            card_degrade(lr).save(out / "sr" / f"{name}_lr_card.png")
-            index["sr"].append({"name": name, "source": src.name, "time": round(t, 3)})
-            print("sr", name)
+            add_crop(imgs[0], f"{src.stem}_{got:02d}", src.name, round(t, 3))
+            got += 1
+
+    # Folders of 4K stills (Xiph's Tears of Steel TIFFs, Sintel PNGs); ffmpeg reads 16-bit TIFF.
+    for folder in sorted(p for p in media.iterdir() if p.is_dir()):
+        for k, f in enumerate(sorted(folder.iterdir())):
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-pix_fmt", "rgb24", "-f", "image2pipe",
+                                  "-vcodec", "png", "-"], capture_output=True).stdout
+            if not raw:
+                print(f"skip {f.name}: ffmpeg could not read it")
+                continue
+            img = Image.open(io.BytesIO(raw)).convert("RGB")
+            if img.width < 3000:
+                continue
+            add_crop(img, f"{folder.name}_{k:02d}", f"{folder.name}/{f.name}", f.name)
 
     (out / "index.json").write_text(json.dumps(index, indent=2))
     print(f"{len(index['fg'])} frame-generation triplets, {len(index['sr'])} upscaling crops")

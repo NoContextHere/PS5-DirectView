@@ -1,27 +1,123 @@
 {
   "_comment": "Fixed download list for the model research and the shipped model pack. Upscaler candidates come from omdb_scan.py on top of this. Every entry names its licence; weights without one are never shipped.",
   "rife": [
-    {"id": "rife-v4.6",        "file": "flownet_v4.6.pkl",        "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.6.pkl",        "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE", "note": "classic real-time reference (SVP default for years)"},
-    {"id": "rife-v4.15-lite",  "file": "flownet_v4.15.lite.pkl",  "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.15.lite.pkl",  "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE"},
-    {"id": "rife-v4.17-lite",  "file": "flownet_v4.17.lite.pkl",  "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.17.lite.pkl",  "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE"},
-    {"id": "rife-v4.22-lite",  "file": "flownet_v4.22.lite.pkl",  "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.22.lite.pkl",  "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE"},
-    {"id": "rife-v4.22",       "file": "flownet_v4.22.pkl",       "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.22.pkl",       "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE"},
-    {"id": "rife-v4.25-lite",  "file": "flownet_v4.25.lite.pkl",  "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.lite.pkl",  "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE"},
-    {"id": "rife-v4.25",       "file": "flownet_v4.25.pkl",       "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.pkl",       "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE"},
-    {"id": "rife-v4.25-heavy", "file": "flownet_v4.25.heavy.pkl", "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.heavy.pkl", "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE"},
-    {"id": "rife-v4.26",       "file": "flownet_v4.26.pkl",       "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.26.pkl",       "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE"},
-    {"id": "rife-v4.26-heavy", "file": "flownet_v4.26.heavy.pkl", "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.26.heavy.pkl", "license": "MIT", "source": "https://github.com/hzwer/Practical-RIFE"}
+    {
+      "id": "rife-v4.6",
+      "file": "flownet_v4.6.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.6.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE",
+      "note": "classic real-time reference (SVP default for years)"
+    },
+    {
+      "id": "rife-v4.15-lite",
+      "file": "flownet_v4.15.lite.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.15.lite.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE"
+    },
+    {
+      "id": "rife-v4.17-lite",
+      "file": "flownet_v4.17.lite.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.17.lite.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE"
+    },
+    {
+      "id": "rife-v4.22-lite",
+      "file": "flownet_v4.22.lite.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.22.lite.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE"
+    },
+    {
+      "id": "rife-v4.22",
+      "file": "flownet_v4.22.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.22.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE"
+    },
+    {
+      "id": "rife-v4.25-lite",
+      "file": "flownet_v4.25.lite.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.lite.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE"
+    },
+    {
+      "id": "rife-v4.25",
+      "file": "flownet_v4.25.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE"
+    },
+    {
+      "id": "rife-v4.25-heavy",
+      "file": "flownet_v4.25.heavy.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.25.heavy.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE"
+    },
+    {
+      "id": "rife-v4.26",
+      "file": "flownet_v4.26.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.26.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE"
+    },
+    {
+      "id": "rife-v4.26-heavy",
+      "file": "flownet_v4.26.heavy.pkl",
+      "url": "https://github.com/HolyWu/vs-rife/releases/download/model/flownet_v4.26.heavy.pkl",
+      "license": "MIT",
+      "source": "https://github.com/hzwer/Practical-RIFE"
+    }
   ],
   "media": [
-    {"id": "bbb-1080p60", "license": "CC-BY-3.0 (c) Blender Foundation, peach.blender.org", "file": "bbb_1080p60.mp4",
-     "urls": ["https://mirrors.mit.edu/kodi/demo-files/BBB/bbb_sunflower_1080p_60fps_normal.mp4",
-              "https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_60fps_normal.mp4.zip",
-              "http://distribution.bbb3d.renderfarming.net/video/mp4/bbb_sunflower_1080p_60fps_normal.mp4"]},
-    {"id": "bbb-2160p60", "license": "CC-BY-3.0 (c) Blender Foundation, peach.blender.org", "file": "bbb_2160p60.mp4",
-     "urls": ["https://mirrors.mit.edu/kodi/demo-files/BBB/bbb_sunflower_2160p_60fps_normal.mp4",
-              "https://download.blender.org/demo/movies/BBB/bbb_sunflower_2160p_60fps_normal.mp4.zip",
-              "http://distribution.bbb3d.renderfarming.net/video/mp4/bbb_sunflower_2160p_60fps_normal.mp4"]},
-    {"id": "sintel-4k", "license": "CC-BY-3.0 (c) Blender Foundation, durian.blender.org", "file": "sintel_4k.mkv",
-     "urls": ["https://download.blender.org/durian/movies/Sintel.2010.4k.mkv"]}
+    {
+      "id": "bbb-1080p60",
+      "license": "CC-BY-3.0 (c) Blender Foundation, peach.blender.org",
+      "file": "bbb_1080p60.mp4",
+      "urls": [
+        "https://mirrors.mit.edu/kodi/demo-files/BBB/bbb_sunflower_1080p_60fps_normal.mp4",
+        "https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_60fps_normal.mp4.zip",
+        "http://distribution.bbb3d.renderfarming.net/video/mp4/bbb_sunflower_1080p_60fps_normal.mp4"
+      ]
+    },
+    {
+      "id": "bbb-2160p60",
+      "license": "CC-BY-3.0 (c) Blender Foundation, peach.blender.org",
+      "file": "bbb_2160p60.mp4",
+      "urls": [
+        "https://mirrors.mit.edu/kodi/demo-files/BBB/bbb_sunflower_2160p_60fps_normal.mp4",
+        "https://download.blender.org/demo/movies/BBB/bbb_sunflower_2160p_60fps_normal.mp4.zip",
+        "http://distribution.bbb3d.renderfarming.net/video/mp4/bbb_sunflower_2160p_60fps_normal.mp4"
+      ]
+    }
+  ],
+  "frames": [
+    {
+      "id": "tos-4k",
+      "license": "CC-BY-3.0 (c) Blender Foundation | mango.blender.org",
+      "index": "https://media.xiph.org/tearsofsteel/tearsofsteel-4k-tiff/",
+      "count": 14,
+      "note": "Tears of Steel regraded 4K render, 4096x1714 16-bit sRGB TIFF frames (live action + VFX)"
+    },
+    {
+      "id": "sintel-4k",
+      "license": "CC-BY-3.0 (c) Blender Foundation | durian.blender.org",
+      "index": "https://media.xiph.org/sintel/sintel-4k-png/",
+      "count": 14,
+      "note": "Sintel 4K PNG frames (CG)"
+    }
+  ],
+  "extras": [
+    {
+      "id": "alexnet",
+      "file": "alexnet-owt-7be5be79.pth",
+      "url": "https://download.pytorch.org/models/alexnet-owt-7be5be79.pth",
+      "license": "BSD-3-Clause (torchvision)",
+      "note": "only for the LPIPS metric in eval_sr.py"
+    }
   ]
 }
