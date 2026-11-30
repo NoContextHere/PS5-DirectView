@@ -21,6 +21,7 @@
 #include "TrtEngine.h"
 
 #include <mfapi.h>
+#include <mfidl.h> // MFGetSystemTime
 #include <wrl/client.h>
 
 #include <algorithm>
