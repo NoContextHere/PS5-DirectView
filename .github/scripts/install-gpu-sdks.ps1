@@ -121,6 +121,10 @@ if (-not $zipOk) {
   Expand-Archive $whlZip $tmp -Force
   Get-ChildItem $tmp -Recurse -Filter '*.dll' | Copy-Item -Destination "$trtRoot\bin"
   Get-ChildItem $tmp -Recurse -Filter '*.lib' | Copy-Item -Destination "$trtRoot\lib"
+  # Keep NVIDIA's licence / notice files from the wheel: they ship with the DLLs in the release zip.
+  New-Item -ItemType Directory -Force "$trtRoot\doc" | Out-Null
+  Get-ChildItem $tmp -Recurse -File | Where-Object { $_.Name -match '^(LICEN[CS]E|NOTICE)|licen[cs]e' } |
+    ForEach-Object { Write-Host "  licence file: $($_.Name)"; Copy-Item $_.FullName "$trtRoot\doc" }
   Write-Host 'Wheel DLLs:'; Get-ChildItem "$trtRoot\bin" | ForEach-Object { "  $($_.Name)  $([math]::Round($_.Length/1MB)) MB" }
 
   # Headers: NVIDIA's open-source repos at the matching release.
