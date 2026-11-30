@@ -1,0 +1,48 @@
+{
+  "schema": 2,
+  "kind": "upscaler",
+  "name": "NIRE base x2",
+  "arch": "nire-sr1",
+  "model_config": {
+    "channels": 48,
+    "blocks": 4,
+    "unshuffle": 2,
+    "shuffle": 4,
+    "arch": "nire-sr1",
+    "rep": true
+  },
+  "scale": 2.0,
+  "precision": "fp16",
+  "input_size": null,
+  "input_multiple": 2,
+  "receptive_radius": 24,
+  "color_order": "rgb",
+  "input_range": [
+    0,
+    1
+  ],
+  "output_range": [
+    0,
+    1
+  ],
+  "trained": true,
+  "ema": true,
+  "step": 7000,
+  "val_metrics": {
+    "psnr": 38.14305761586299,
+    "psnr_bilinear": 37.03333187784806,
+    "ssim": 0.899754237383604,
+    "ssim_bilinear": 0.8863252215087414
+  },
+  "onnx_check": {
+    "max_abs": 0.0009543895721435547,
+    "mean_abs": 0.00012497656280174851,
+    "psnr_vs_pytorch_fp32": 76.08129792502952
+  },
+  "gflops_1080p_to_4k": 198.9,
+  "gflops_1440p": 353.5,
+  "license": "AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below)",
+  "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_base_x2.yaml",
+  "author": "DirectView project",
+  "training": "tools/models/configs/default_base_x2.yaml on tools/models/make_trainset.py output"
+}

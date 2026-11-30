@@ -4,6 +4,7 @@ These weight files are not DirectView's code; each keeps the licence listed here
 Why each GPU gets which file: docs/MODELS.md.
 
 - `nire/nire_small_x2.onnx`: NIRE small x2. AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below). By DirectView project. Source: https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_small_x2.yaml
+- `nire/nire_base_x2.onnx`: NIRE base x2. AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below). By DirectView project. Source: https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_base_x2.yaml
 - `nire/2x-NomosUni-compact-multijpg.onnx`: NomosUni Compact x2 multijpg (extra). CC-BY-4.0. By Helaman. Source: https://openmodeldb.info/models/2x-NomosUni-compact-multijpg
 - `nire/2x-Compact-Pretrain.onnx`: Compact x2 pretrain (extra). WTFPL. By zarxrax. Source: https://openmodeldb.info/models/2x-Compact-Pretrain
 - `nire/2x-UltraCompact-Pretrain.onnx`: UltraCompact x2 pretrain (extra). WTFPL. By zarxrax. Source: https://openmodeldb.info/models/2x-UltraCompact-Pretrain

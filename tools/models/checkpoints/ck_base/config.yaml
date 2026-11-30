@@ -1,0 +1,42 @@
+model:
+  preset: base
+  scale: '2'
+  rep: true
+data:
+  root: /tmp/claude-0/train/dataset_bmp
+  game: open
+  val_sessions:
+  - open/sintel-3
+  - open/tos-3
+  val_fraction: 0.15
+  lr_patch: 96
+  patches_per_frame: 4
+  val_max_frames: 16
+  val_crop: 256
+  workers: 2
+degrade:
+  jpeg_prob: 0.25
+  jpeg_quality:
+  - 80
+  - 95
+loss:
+  charbonnier_weight: 1.0
+  ssim_weight: 0.2
+  edge_weight: 0.1
+  perceptual_weight: 0.0
+  temporal_weight: 0.0
+train:
+  batch_frames: 4
+  accumulate: 1
+  lr: 0.0005
+  weight_decay: 0.0
+  steps: 8000
+  warmup_steps: 300
+  amp: false
+  grad_clip: 1.0
+  ema: 0.999
+  val_every: 1000
+  save_every: 1000
+  log_every: 100
+  seed: 1234
+  out: /tmp/claude-0/train/ck_base

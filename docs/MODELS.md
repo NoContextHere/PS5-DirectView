@@ -18,15 +18,15 @@ in **Experimental** always wins over the default.
 | GPU class | Cards | Upscaler (capture up to 1080p / 1440p) | Frame generation (frames up to 1080p / 1440p / above) |
 |---|---|---|---|
 | light | GTX 16, RTX 20 (2060-2080 Super), RTX 3050 / 3060, any card under 6 GB | NIRE small / NIRE small | RIFE 4.25 lite / 4.25 lite / 4.25 lite |
-| medium | RTX 2080 Ti, RTX 3060 Ti-3090 Ti, RTX 4060 / 4060 Ti, RTX 5060 / 5060 Ti | NIRE small / NIRE small | RIFE 4.25 / 4.25 / 4.25 lite |
-| heavy | RTX 4070 and up, RTX 5070 and up, newer | NIRE small / NIRE small | RIFE 4.25 heavy / 4.25 / 4.25 |
+| medium | RTX 2080 Ti, RTX 3060 Ti-3090 Ti, RTX 4060 / 4060 Ti, RTX 5060 / 5060 Ti | NIRE base / NIRE small | RIFE 4.25 / 4.25 / 4.25 lite |
+| heavy | RTX 4070 and up, RTX 5070 and up, newer | NIRE base / NIRE base | RIFE 4.25 heavy / 4.25 / 4.25 |
 | not supported | GTX 10 and older (before Turing) | none, with the reason | none, with the reason |
 
 * The **upscaler** looks at the capture size. It is an x2 model; on a 1440p
   capture DirectView fits the 2880p result to 3840x2160. A capture wider than
-  2560 pixels (4K) is not upscaled by default. Larger NIRE models for medium
-  and heavy cards are being trained; until they ship, every class gets NIRE
-  small.
+  2560 pixels (4K) is not upscaled by default. Medium cards get the bigger
+  NIRE base on captures up to 1080p and NIRE small above that; heavy cards
+  get NIRE base up to 1440p (base costs 2.6 times small).
 * **Frame generation** looks at the frame RIFE gets, which is the upscaled
   frame when NIRE is on, and steps down a model as frames get bigger (a 4K
   frame costs four times a 1080p one). All defaults estimate motion at full
@@ -159,14 +159,19 @@ on a CPU (`tools/models/configs/default_small_x2.yaml`, 12,000 steps) from
 (`make_trainset.py`; never a test frame or anything within 300 frames of
 one), with random capture damage: area /
 bilinear / bicubic downscaling, 4:2:0 colour, light blur and noise, and JPEG
-on a quarter of the samples.
+on a quarter of the samples. NIRE base (48 channels, 4 blocks,
+`default_base_x2.yaml`, 8,000 steps, best checkpoint at 7,000) was trained the
+same way on the same frames. A "large" config (64 channels, 6 blocks,
+`default_large_x2.yaml`) is included but not trained: on a CPU it would take
+days, so it is left for anyone with a GPU to train.
 
 Scored on the same 33 test crops as the ready-made models above, run in ONNX
 Runtime exactly as shipped (FP16 file):
 
 | Model | PSNR clean | PSNR card | SSIM | GMSD | LPIPS clean | LPIPS card | GFLOP 1080p->4K | GFLOP 1440p |
 |---|---|---|---|---|---|---|---|---|
-| **NIRE small (shipped)** | **39.99** | **38.05** | **0.9546** | **0.0502** | **0.0779** | 0.1420 | 75 | 134 |
+| **NIRE base (shipped, medium / heavy)** | **40.08** | **38.09** | **0.9563** | **0.0474** | 0.0728 | 0.1347 | 199 | 354 |
+| **NIRE small (shipped, light; medium at 1440p)** | 39.99 | 38.05 | 0.9546 | 0.0502 | 0.0779 | 0.1420 | 75 | 134 |
 | Lanczos | 38.75 | 37.25 | 0.9466 | 0.0605 | 0.1126 | 0.1736 | 0 | 0 |
 | bicubic | 38.26 | 37.02 | 0.9430 | 0.0633 | 0.1046 | 0.1639 | 0 | 0 |
 | bilinear | 36.74 | 36.20 | 0.9267 | 0.0752 | 0.1419 | 0.1893 | 0 | 0 |
@@ -180,6 +185,12 @@ trained to restore texture and spends 23 times the compute on it. Models like
 that are worth picking by hand on a fast card, not as defaults. This one
 breaks down when exported to FP16 (7.5 dB in the export check), so four other
 ready-made models ship as extras instead (see "Extra models").
+
+NIRE base is better than NIRE small on every measure: by a small margin on
+PSNR (+0.09 dB clean, +0.04 dB with card damage) and a clearer one on the
+perceptual measures (GMSD about 6% lower, LPIPS 5-7% lower), so mostly in fine
+detail. It costs 2.6 times as much, which is why only medium and heavy cards
+get it, and medium cards only on captures up to 1080p.
 
 FSR 1 (DirectView's built-in non-neural upscaler) is a sharpened
 Lanczos-class filter; it was not scored separately here.
@@ -225,13 +236,14 @@ as above (LPIPS is perceptual: lower is better):
 | `2x-Compact-Pretrain.onnx` | Compact pretrain, by zarxrax | WTFPL | 2,482 | 37.70 / 36.61 | 0.069 / 0.107 |
 | `2x-UltraCompact-Pretrain.onnx` | UltraCompact pretrain, by zarxrax | WTFPL | 1,259 | 37.58 / 36.53 | 0.077 / 0.119 |
 | `2x-HFA2k-compact-multijpg.onnx` | HFA2k Compact multijpg (anime), by Helaman | CC-BY-4.0 | 2,482 | 38.11 / 36.76 | 0.079 / 0.124 |
+| (default) `nire_base_x2.onnx` | NIRE base | AGPL-3.0 | 199 | 40.08 / 38.09 | 0.073 / 0.135 |
 | (default) `nire_small_x2.onnx` | NIRE small | AGPL-3.0 | 75 | 39.99 / 38.05 | 0.078 / 0.142 |
 | (for comparison) Lanczos | | | 0 | 38.75 / 37.25 | 0.113 / 0.174 |
 
 With capture-card damage all four beat NIRE small and Lanczos on LPIPS,
 NomosUni Compact by the most; on clean frames only NomosUni Compact and
-Compact pretrain are clearly ahead of NIRE small, and NIRE small keeps the
-best PSNR. They cost 17 to 33 times as much as NIRE small. Expect them to keep up only on the fastest cards, if at all,
+Compact pretrain are clearly ahead of NIRE small, and NIRE base and small
+keep the best PSNR. They cost 17 to 33 times as much as NIRE small. Expect them to keep up only on the fastest cards, if at all,
 and watch the stage timings (H): when a frame takes too long, DirectView
 shows the last one again. HFA2k is trained on anime, so it suits anime-style
 and cel-shaded games more than this film footage. NomosUni SPAN multijpg ldl
