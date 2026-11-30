@@ -63,7 +63,7 @@ this table.
 **Default model.** With no file chosen, DirectView picks the default for your
 GPU and frame size from `models\manifest.json` next to the exe: RIFE 4.25 lite
 on GTX 16 / RTX 20 and small RTX 30 cards, RIFE 4.25 on RTX 30, RIFE 4.25 heavy
-on RTX 40 / 50 up to 1080p, and flow at half size above 1440p. The benchmark
+on RTX 40 / 50 up to 1080p, one step lighter on bigger frames. The benchmark
 behind those picks, the GPU classes and how to make your own model the default
 are in [MODELS.md](MODELS.md).
 

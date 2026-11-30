@@ -5,31 +5,11 @@
       "id": "nire_small_x2",
       "source": "nire",
       "checkpoint": "ck_small/best.pth",
-      "name": "NIRE small x2 (default, light GPUs)",
+      "name": "NIRE small x2",
       "license": "AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below)",
       "author": "DirectView project",
       "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_small_x2.yaml",
       "training": "tools/models/configs/default_small_x2.yaml on tools/models/make_trainset.py output"
-    },
-    {
-      "id": "nire_base_x2",
-      "source": "nire",
-      "checkpoint": "ck_base/best.pth",
-      "name": "NIRE base x2 (default, medium GPUs)",
-      "license": "AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below)",
-      "author": "DirectView project",
-      "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_base_x2.yaml",
-      "training": "tools/models/configs/default_base_x2.yaml on tools/models/make_trainset.py output"
-    },
-    {
-      "id": "nire_large_x2",
-      "source": "nire",
-      "checkpoint": "ck_large/best.pth",
-      "name": "NIRE large x2 (default, heavy GPUs)",
-      "license": "AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below)",
-      "author": "DirectView project",
-      "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_large_x2.yaml",
-      "training": "tools/models/configs/default_large_x2.yaml on tools/models/make_trainset.py output"
     }
   ],
   "framegen": [
@@ -38,7 +18,7 @@
       "version": "4.25-lite",
       "checkpoint": "flownet_v4.25.lite.pkl",
       "scale": 1.0,
-      "name": "RIFE 4.25 lite (default, light GPUs)",
+      "name": "RIFE 4.25 lite",
       "license": "MIT",
       "author": "hzwer (Practical-RIFE)",
       "source_url": "https://github.com/hzwer/Practical-RIFE",
@@ -49,7 +29,7 @@
       "version": "4.25",
       "checkpoint": "flownet_v4.25.pkl",
       "scale": 1.0,
-      "name": "RIFE 4.25 (default, medium GPUs)",
+      "name": "RIFE 4.25",
       "license": "MIT",
       "author": "hzwer (Practical-RIFE)",
       "source_url": "https://github.com/hzwer/Practical-RIFE",
@@ -60,36 +40,22 @@
       "version": "4.25-heavy",
       "checkpoint": "flownet_v4.25.heavy.pkl",
       "scale": 1.0,
-      "name": "RIFE 4.25 heavy (default, heavy GPUs)",
+      "name": "RIFE 4.25 heavy",
       "license": "MIT",
       "author": "hzwer (Practical-RIFE)",
       "source_url": "https://github.com/hzwer/Practical-RIFE",
       "gflops_1080p": 293.8
-    },
-    {
-      "id": "rife_v4.25_s0.5_fp16",
-      "version": "4.25",
-      "checkpoint": "flownet_v4.25.pkl",
-      "scale": 0.5,
-      "name": "RIFE 4.25, flow at half size (default above 1440p)",
-      "license": "MIT",
-      "author": "hzwer (Practical-RIFE)",
-      "source_url": "https://github.com/hzwer/Practical-RIFE",
-      "gflops_1080p": 34.6
     }
   ],
   "rules": {
     "upscaler": [
-      {"match": ["heavy"], "max_long_side": 1920, "file": "nire/nire_large_x2.onnx"},
-      {"match": ["heavy"], "max_long_side": 2560, "file": "nire/nire_base_x2.onnx"},
-      {"match": ["medium"], "max_long_side": 1920, "file": "nire/nire_base_x2.onnx"},
-      {"match": ["medium", "light"], "max_long_side": 2560, "file": "nire/nire_small_x2.onnx"}
+      {"match": ["any"], "max_long_side": 2560, "file": "nire/nire_small_x2.onnx"}
     ],
     "framegen": [
       {"match": ["heavy"], "max_long_side": 1920, "file": "rife/rife_v4.25-heavy_s1.0_fp16.onnx"},
-      {"match": ["heavy", "medium"], "max_long_side": 2560, "file": "rife/rife_v4.25_s1.0_fp16.onnx"},
-      {"match": ["light"], "max_long_side": 2560, "file": "rife/rife_v4.25-lite_s1.0_fp16.onnx"},
-      {"match": ["any"], "file": "rife/rife_v4.25_s0.5_fp16.onnx"}
+      {"match": ["heavy"], "file": "rife/rife_v4.25_s1.0_fp16.onnx"},
+      {"match": ["medium"], "max_long_side": 2560, "file": "rife/rife_v4.25_s1.0_fp16.onnx"},
+      {"match": ["any"], "file": "rife/rife_v4.25-lite_s1.0_fp16.onnx"}
     ]
   },
   "license_notes": [

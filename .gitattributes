@@ -3,6 +3,7 @@
 *.patch -text
 *.mp4 binary
 *.onnx binary
+*.pth binary
 *.png binary
 *.ico binary
 third_party/** linguist-vendored

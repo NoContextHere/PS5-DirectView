@@ -14,7 +14,8 @@ built. Results and the reasoning are in [docs/MODELS.md](../../docs/MODELS.md).
 | `eval_fg.py` | PSNR/SSIM of every RIFE version and flow scale against the real middle frame, GFLOP and CPU time. |
 | `eval_sr.py` | PSNR/SSIM/GMSD/LPIPS of every upscaler against real 4K pixels, GFLOP and CPU time. |
 | `make_trainset.py` | Cuts the training set for the default NIRE upscalers from other Sintel / Tears of Steel 4K frames, never the benchmark frames or anything within 300 frames of them. |
-| `configs/default_*_x2.yaml` | `tools/nire/train.py` configs of the three shipped NIRE upscalers (small, base, large). |
+| `configs/default_*_x2.yaml` | `tools/nire/train.py` configs of the shipped NIRE upscalers. |
+| `checkpoints/` | The trained NIRE checkpoints the shipped ONNX files are exported from (weights only). |
 | `export_sr.py` | Turns a ready-made upscaler checkpoint (e.g. from OpenModelDB) into a dynamic-size FP16 ONNX plus `.nire.json` (measured receptive radius and input multiple; checked against PyTorch). |
 | `build_pack.py` | Builds `models\` from `defaults.json`: exports, sidecars, `manifest.json` (the per-GPU rules), `LICENSES.md`. |
 | `check_pack.py` | Runs every shipped ONNX file in ONNX Runtime exactly as built and checks hashes, sidecars and rules. |
@@ -31,8 +32,8 @@ docs/MODELS.md).
 To rebuild the pack after changing `defaults.json`:
 
 ```
-python tools/nire/train.py --config tools/models/configs/default_small_x2.yaml --device cpu --set data.root=<trainset>/dataset --set train.out=<runs>/ck_small
-python tools/models/build_pack.py --rife-weights <dir with flownet_v4.*.pkl> --nire-checkpoints <runs> --out .
+python tools/nire/train.py --config tools/models/configs/default_small_x2.yaml --device cpu --set data.root=<trainset>/dataset --set train.out=tools/models/checkpoints/ck_small   # only to retrain
+python tools/models/build_pack.py --rife-weights <dir with flownet_v4.*.pkl> --out .
 python tools/models/check_pack.py --models models --testset <testset>
 ```
 

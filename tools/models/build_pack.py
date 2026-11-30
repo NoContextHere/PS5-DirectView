@@ -2,12 +2,16 @@
 """Build DirectView's default-model pack: the "models" folder that ships next
 to PS5DirectView.exe in GPU builds.
 
-    python build_pack.py --rife-weights <dir with flownet_v4.*.pkl> \
-        --nire-checkpoints <dir with the trained NIRE runs> --out <repo root>
+    python build_pack.py --rife-weights <dir with flownet_v4.*.pkl> --out <repo root>
+
+The trained NIRE checkpoints live in checkpoints/ next to this script (weights
+only, a few hundred KB each); the RIFE weights come from Practical-RIFE
+(tools/rife/download_weights.py).
 
 defaults.json (next to this script) is the decision: which upscalers and
 RIFE versions ship, and the ordered rules that pick one per GPU class and
-frame size (docs/MODELS.md explains why). This script turns it into
+frame size (docs/MODELS.md explains why). Entries marked "extra": true ship
+too but no rule picks them; they are there for the user to choose. This script turns it into
 
     models/manifest.json      rules + one entry per file (licence, source, cost, sha256)
     models/nire/<id>.onnx     + <id>.nire.json    (tools/nire/export_onnx.py, or export_sr.py)
@@ -44,6 +48,19 @@ def run(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True)
 
 
+def inline_weights(onnx_path: Path) -> None:
+    """One self-contained file per model: newer PyTorch exporters write the
+    weights to "<model>.onnx.data" next to the graph; fold them back in."""
+    import onnx
+
+    data = onnx_path.with_name(onnx_path.name + ".data")
+    if not data.exists():
+        return
+    model = onnx.load(str(onnx_path))  # reads the external data too
+    onnx.save_model(model, str(onnx_path), save_as_external_data=False)
+    data.unlink()
+
+
 def nire_gflops(model_config: dict, width: int, height: int) -> float:
     sys.path.insert(0, str(TOOLS / "nire"))
     from nire.model import ModelConfig, estimate_cost
@@ -58,6 +75,7 @@ def build_upscaler(u: dict, root: Path, args) -> dict:
         ckpt = Path(args.nire_checkpoints) / u["checkpoint"]
         run([sys.executable, str(TOOLS / "nire" / "export_onnx.py"), "--checkpoint", str(ckpt), "--output", str(onnx),
              "--precision", u.get("precision", "fp16"), "--name", u["name"]])
+        inline_weights(onnx)
         side = json.loads(side_path.read_text())
         if not side.get("trained"):
             raise SystemExit(f"{ckpt} is not a trained checkpoint")
@@ -98,7 +116,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--defaults", default=str(HERE / "defaults.json"))
     ap.add_argument("--rife-weights", required=True, help="folder with flownet_v4.*.pkl (fetch.py: <out>/rife)")
-    ap.add_argument("--nire-checkpoints", default="", help="folder holding the NIRE training runs named in defaults.json")
+    ap.add_argument("--nire-checkpoints", default=str(HERE / "checkpoints"),
+                    help="folder holding the NIRE training runs named in defaults.json (default: the ones in the repo)")
     ap.add_argument("--sr-weights", default="", help="fetch.py output, for ready-made upscalers")
     ap.add_argument("--out", required=True, help="where models/ is written (the repository root)")
     args = ap.parse_args()
@@ -118,9 +137,15 @@ def main() -> int:
         for r in rules:
             if r["file"] not in files:
                 raise SystemExit(f"rules.{kind}: {r['file']} is not built by this pack")
-    unused = files - {r["file"] for rules in cfg["rules"].values() for r in rules}
+    # Files no rule points at must say so ("extra": true): optional models that
+    # ship in models\ for the user to pick, never chosen automatically.
+    extras = {e["file"] for e, src in zip(entries, [*cfg["upscalers"], *cfg["framegen"]]) if src.get("extra")}
+    unused = files - {r["file"] for rules in cfg["rules"].values() for r in rules} - extras
     if unused:
-        raise SystemExit(f"built but no rule uses them: {sorted(unused)}")
+        raise SystemExit(f"built but no rule uses them (mark optional ones \"extra\": true): {sorted(unused)}")
+    for e, src in zip(entries, [*cfg["upscalers"], *cfg["framegen"]]):
+        if src.get("extra"):
+            e["extra"] = True
     manifest = {"schema": 1, "_comment": cfg.get("_comment", ""), "rules": cfg["rules"], "models": entries}
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
