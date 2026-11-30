@@ -1,6 +1,7 @@
 name: Release
 
-# Builds the two Windows packages and attaches them to a DRAFT GitHub release.
+# Builds the two Windows packages and attaches them to a DRAFT GitHub release
+# (running it again for the same tag rebuilds that draft at the new commit).
 # Nothing is published here: check the draft, then publish it by hand (GitHub
 # > Releases > Edit > Publish, or gh api -X PATCH .../releases/<id> -F draft=false).
 #
@@ -192,10 +193,15 @@ jobs:
           flags=(--draft)
           [ "$PRERELEASE" = "true" ] && flags+=(--prerelease)
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            # Rebuilding an existing draft: new files, notes and commit. A published release is never touched.
+            if [ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" != "true" ]; then
+              echo "::error::$RELEASE_TAG is already published; use a new tag"; exit 1
+            fi
             gh release upload "$RELEASE_TAG" dist/* --clobber
-            gh release edit "$RELEASE_TAG" --notes-file notes.md
+            gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA" --notes-file notes.md --draft --prerelease="$PRERELEASE"
           else
             gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" "${flags[@]}" \
               --title "PS5 DirectView $RELEASE_TAG" --notes-file notes.md
           fi
-          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,assets --jq '{isDraft, isPrerelease, assets: [.assets[] | {name, size}]}'
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,targetCommitish,assets \
+            --jq '{isDraft, isPrerelease, targetCommitish, assets: [.assets[] | {name, size}]}'
