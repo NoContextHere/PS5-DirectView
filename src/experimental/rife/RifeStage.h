@@ -19,6 +19,10 @@ public:
 // True when this build contains the RIFE backend.
 bool RifeBackendAvailable();
 
+// True when the optional ONNX Runtime CUDA backend is compiled in as well
+// (-DONNXRUNTIME_ROOT). Without it the Experimental tab only offers TensorRT.
+bool RifeOrtBackendAvailable();
+
 // Creates the stage on the renderer's D3D11 device. Returns nullptr and sets
 // `error` to a one-line reason when it can't.
 std::unique_ptr<IRifeStage> CreateRifeStage(ID3D11Device* device, const RifeSettings& settings,

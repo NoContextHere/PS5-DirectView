@@ -72,6 +72,7 @@ struct UiInfo {
     unsigned videoWidth = 0, videoHeight = 0;
     // Experimental stages.
     StageStatus nire, rife;
+    bool rifeOrtBackend = false; // RIFE's optional ONNX Runtime CUDA backend is compiled in
 };
 
 enum class UiCommand {
