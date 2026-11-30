@@ -45,10 +45,14 @@ padded capture size on your GPU the first time and caches it.
 
 | `--model` | Notes | Compute at 1080p, flow 1.0 / 0.5 | Pads to |
 |---|---|---|---|
-| `4.22-lite` | older lite model | 53 / 18 GMAC | 32 |
-| `4.22` | | 121 / 48 GMAC | 32 |
+| `4.6` | older design, no feature encoder | 88 / 22 GMAC | 32 (64) |
+| `4.13`, `4.14`, `4.15`, `4.17`, `4.18`, `4.19`, `4.24` | feature encoder, 4 blocks | 116 / 47 GMAC | 32 (64) |
+| `4.15-lite`, `4.16-lite`, `4.17-lite` | | 55 / 18 GMAC | 32 (64) |
+| `4.20` | wider first block | 127 / 50 GMAC | 32 (64) |
+| `4.21`, `4.22`, `4.23` | features handed from block to block | 121 / 48 GMAC | 32 (64) |
+| `4.22-lite` | | 53 / 18 GMAC | 32 (64) |
 | `4.25-lite` | lightest | 24 / 13 GMAC | 128 (256 at flow 0.5) |
-| `4.25` | | 46 / 17 GMAC | 64 (128) |
+| `4.25` | 5 blocks | 46 / 17 GMAC | 64 (128) |
 | `4.26` | upstream's general recommendation | 46 / 17 GMAC | 64 (128) |
 | `4.25-heavy` | heaviest, wider blocks | 147 / 44 GMAC | 64 (128) |
 | `4.26-heavy` | wider encoder | 53 / 22 GMAC | 64 (128) |
@@ -58,7 +62,15 @@ counter on the exported network at 1920x1080 padded (GridSample not counted).
 It is a guide to relative cost, not a GPU time: memory traffic and TensorRT
 tactics decide the real ms, and 2560x1440 costs about 1.8 times as much.
 Which model is the default for which GPU is decided by benchmarking, not by
-this table.
+this table. Every version in the table was checked against vs-rife's own
+network (`tools/rife/test_vsrife_parity.py`): same output to within 1e-5,
+with random weights for every version and with the official weights for every
+shipped one.
+
+**Shipped models.** The NVIDIA download has 11 of these in `models\rife`, all
+FP16 at flow 1.0: the defaults 4.25 lite, 4.25 and 4.25 heavy, and eight
+extras to pick by hand (4.6, 4.15 lite, 4.17 lite, 4.18, 4.22 lite, 4.22,
+4.26, 4.26 heavy). Their scores are in [MODELS.md](MODELS.md).
 
 **Default model.** With no file chosen, DirectView picks the default for your
 GPU and frame size from `models\manifest.json` next to the exe: RIFE 4.25 lite
@@ -186,6 +198,9 @@ size and fps Windows negotiated; section 3 says what RIFE does with it.
 
 ### 7.2 Export a model (one time, any PC with Python 3.10+)
 
+Only needed for a version or flow scale that isn't in `models\rife` already
+(section 2).
+
 ```
 cd tools\rife
 python -m pip install -r requirements.txt
@@ -209,6 +224,8 @@ python validate_onnx.py --checkpoint models\flownet_v4.26.pkl --onnx models\rife
   real frames with `--frames a.png b.png`) and fails below 35 dB (FP16).
 * `test_export.py` is the toolchain's own test (all versions, both
   precisions, random weights); it needs no download.
+  `test_vsrife_parity.py --vsrife <vs-rife checkout>` compares every version
+  with vs-rife's networks (add `--weights <folder>` for the official files).
 
 ### 7.3 Build DirectView with RIFE
 
@@ -308,7 +325,7 @@ capture resolution.
 
 | Project | Licence | Used |
 |---|---|---|
-| [Practical-RIFE](https://github.com/hzwer/Practical-RIFE) | MIT | RIFE 4.22–4.26 models and weights (`flownet_v4.*.pkl`). |
+| [Practical-RIFE](https://github.com/hzwer/Practical-RIFE) | MIT | RIFE 4.6 and 4.13–4.26 models and weights (`flownet_v4.*.pkl`); 11 ship as FP16 ONNX in the NVIDIA download. |
 | [vs-rife](https://github.com/HolyWu/vs-rife) 5.7.0 | MIT | IFNet architecture table and modules adapted in `tools/rife/ifnet.py`; weight mirror URL. Notices in `third_party/rife/LICENSE`. |
 | [capture-smooth](https://github.com/d3Ita/capture-smooth) | MIT | Ideas only (latest-frame pacing, drop late frames, half-res flow option). No code: it is Python/PyTorch, DirectView is C++. |
 | [vs-mlrt](https://github.com/AmusementClub/vs-mlrt) | GPL-3.0 | Not used. Its TensorRT approach (engine per GPU, FP16) is the same idea; no code or models copied. |
@@ -320,5 +337,7 @@ capture resolution.
 | [SmoothMyVideo](https://github.com/flowreen/SmoothMyVideo) | MIT | Not used. |
 
 DirectView itself is AGPL-3.0; MIT code and weights are compatible with it.
-TensorRT, CUDA and ONNX Runtime are linked from the SDKs you install and are
-not redistributed in this repository.
+TensorRT, CUDA and ONNX Runtime are not in this repository. The NVIDIA release
+zip includes TensorRT's runtime DLLs, redistributed unmodified under NVIDIA's
+TensorRT licence (`TensorRT-NOTICE.txt`), with the CUDA runtime linked in;
+ONNX Runtime is not included (the release build is TensorRT only).

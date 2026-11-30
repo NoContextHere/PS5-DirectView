@@ -9,11 +9,13 @@ console as a normal controller over input-only Remote Play.
 On top of the original app this build adds a modernized settings UI and an **Experimental** tab with two
 GPU features I'm working on:
 
-- **NIRE**, a small neural upscaler you train yourself on your own 4K captures.
-- **RIFE frame generation** ("No Context FG", any RIFE 4.22 to 4.26 model), running in TensorRT inside DirectView itself.
-- **Default models per GPU** for both, so they work without picking a file: lighter ones for GTX 16 / RTX 20,
-  heavier ones for RTX 30 and RTX 40 / 50, and your own model can become the default
-  ([docs/MODELS.md](docs/MODELS.md)).
+- **NIRE**, a small neural upscaler to 4K: DirectView's own model, any ONNX upscaler, or one you train on
+  your own captures.
+- **RIFE frame generation** ("No Context FG", any RIFE 4.6 or 4.13 to 4.26 model), running in TensorRT inside
+  DirectView itself.
+- **Models included** for both, so they work without picking a file: default models per GPU (lighter ones
+  for GTX 16 / RTX 20, heavier ones for RTX 30 and RTX 40 / 50) plus 12 extra models to choose from, and
+  your own model can become the default ([docs/MODELS.md](docs/MODELS.md)).
 
 > **Read this first.** NIRE and RIFE are experimental. Both are built and unit-tested, but **neither has
 > been run on a real GPU yet**, so there are no performance numbers. They're only in the NVIDIA download,
@@ -271,9 +273,9 @@ src/RemotePlayClient.*  find / wake / pair / connect / reconnect, input-only ses
 src/SecureStore.*       DPAPI storage for pairing keys
 tools/nire/             NIRE dataset checks, training, ONNX export, engine build, benchmarks
 tools/models/           how the default models were chosen and trained; builds models/
-models/                 default NIRE / RIFE models per GPU class + manifest.json (docs/MODELS.md)
+models/                 default + extra NIRE / RIFE models, manifest.json, LICENSES.md (docs/MODELS.md)
 tools/rife/             RIFE 4.x weights download, ONNX export, validation
-tests/                  offline tests (input maths, crypto, frame pacing, NIRE tiling) + LAN discovery check
+tests/                  offline tests (input maths, crypto, frame pacing, NIRE tiling, model catalog) + LAN discovery check
 third_party/            chiaki-ng protocol core, mbedtls, nanopb, jerasure, FSR 1, RIFE notices
 ```
 
