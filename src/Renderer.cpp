@@ -643,6 +643,9 @@ void D3DRenderer::ResetVideo() {
     motionTexture_.Reset(); motionView_.Reset(); motionTarget_.Reset();
     midpointTexture_.Reset(); midpointView_.Reset(); midpointTarget_.Reset();
     cadence_.Reset(); showMidpoint_ = false;
+    stageOutput_ = {};
+    if (upscaleStage_) upscaleStage_->Reset();
+    if (frameGenStage_) frameGenStage_->Reset();
     textureWidth_ = textureHeight_ = 0;
     hasImage_ = false;
 }
@@ -936,7 +939,7 @@ void D3DRenderer::Present() {
         presentParams.sharp[3] = fsrUpscaling_ ? 1.0f : 0.0f;
         context_->UpdateSubresource(yuvConstants_.Get(), 0, nullptr, &presentParams, 0, 0);
         context_->PSSetShader(psPresent_.Get(), nullptr, 0);
-        ID3D11ShaderResourceView* views[] = {showMidpoint_ ? midpointView_.Get() : rgbView_.Get()};
+        ID3D11ShaderResourceView* views[] = {CurrentView()};
         ID3D11SamplerState* samplers[] = {sampler_.Get()};
         context_->PSSetShaderResources(0, 1, views);
         context_->PSSetSamplers(0, 1, samplers);
@@ -964,7 +967,9 @@ void D3DRenderer::Render(const VideoFrame& frame) {
     const FrameFormat& f = frame.format;
     if (!swapChain_ || !frame.buffer || !f.width || !f.height) return;
     EnsureTextures(f);
-    const auto step = cadence_.Next(frameGeneration_, f.fps, frame.sequence);
+    // The shader interpolator only runs when no experimental stage is active.
+    const bool builtinInterpolation = frameGeneration_ && !upscaleStage_ && !frameGenStage_;
+    const auto step = cadence_.Next(builtinInterpolation, f.fps, frame.sequence);
     showMidpoint_ = false;
     if (step == FrameGenerationCadence::Step::Endpoint) { Present(); return; }
     if (step == FrameGenerationCadence::Step::Midpoint) {
@@ -988,7 +993,52 @@ void D3DRenderer::Render(const VideoFrame& frame) {
         Convert(plane0View_.Get(), plane1View_.Get());
     }
     if (step == FrameGenerationCadence::Step::Midpoint) GenerateMidpoint();
+
+    StageFrame current{rgbTexture_.Get(), rgbView_.Get(), textureWidth_, textureHeight_,
+                       frame.sequence, frame.receiveTime};
+    stageOutput_ = {};
+    if (upscaleStage_) {
+        StageFrame out{};
+        if (upscaleStage_->Process(context_.Get(), current, out) && out.view) {
+            stageOutput_ = out;
+            current = out;
+        }
+    }
+    if (frameGenStage_ &&
+        frameGenStage_->OnFrame(context_.Get(), current,
+                                [this](const StageFrame& f) { PresentFrame(f); }))
+        return; // the stage presented (or scheduled) the real frame itself
     Present();
+}
+
+ID3D11ShaderResourceView* D3DRenderer::CurrentView() const {
+    if (presentOverride_) return presentOverride_;
+    if (showMidpoint_) return midpointView_.Get();
+    if (stageOutput_.view) return stageOutput_.view;
+    return rgbView_.Get();
+}
+
+void D3DRenderer::PresentFrame(const StageFrame& frame) {
+    presentOverride_ = frame.view;
+    Present();
+    presentOverride_ = nullptr;
+}
+
+void D3DRenderer::SetUpscaleStage(std::unique_ptr<IUpscaleStage> stage) {
+    stageOutput_ = {};
+    upscaleStage_ = std::move(stage);
+    cadence_.Reset(); showMidpoint_ = false;
+}
+
+void D3DRenderer::SetFrameGenStage(std::unique_ptr<IFrameGenStage> stage) {
+    frameGenStage_ = std::move(stage);
+    cadence_.Reset(); showMidpoint_ = false;
+}
+
+void D3DRenderer::OnPacingTimer() {
+    if (frameGenStage_)
+        frameGenStage_->OnPacingTimer(context_.Get(),
+                                      [this](const StageFrame& f) { PresentFrame(f); });
 }
 
 void D3DRenderer::GenerateMidpoint() {

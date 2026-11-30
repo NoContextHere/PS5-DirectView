@@ -4,6 +4,8 @@
 #include "RemotePlayClient.h"
 #include "Renderer.h"
 #include "Ui.h"
+#include "experimental/nire/NireStage.h"
+#include "experimental/rife/RifeStage.h"
 
 #ifdef _WIN32
 
@@ -16,9 +18,11 @@
 #include <mfidl.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cwchar>
 #include <cwctype>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -118,7 +122,26 @@ Settings LoadSettings() {
     s.overlayScale = static_cast<int>(std::clamp<DWORD>(LoadDword(L"OverlayScale", 25), 5, 100));
     s.overlayOpacity = static_cast<int>(std::clamp<DWORD>(LoadDword(L"OverlayOpacity", 100), 5, 100));
     s.alwaysOnTop = LoadDword(L"AlwaysOnTop", 0) != 0;
+    s.fsrUpscaling = LoadDword(L"FsrUpscaling", 0) != 0;
     s.input = LoadInputSettings();
+    // Experimental options persist; the on/off switches deliberately don't,
+    // so a misbehaving stage can never trap the app at startup.
+    s.nire.enginePath = ReadRegString(L"NireEngine");
+    s.nire.precision = static_cast<int>(LoadDword(L"NirePrecision", 0));
+    s.nire.tileMode = static_cast<int>(LoadDword(L"NireTileMode", 0));
+    s.nire.tileSize = static_cast<int>(LoadDword(L"NireTileSize", 512));
+    s.nire.tileOverlap = static_cast<int>(LoadDword(L"NireTileOverlap", 32));
+    s.nire.temporal = LoadDword(L"NireTemporal", 0) != 0;
+    s.nire.showTimings = LoadDword(L"NireShowTimings", 1) != 0;
+    s.nire.Clamp();
+    s.rife.enginePath = ReadRegString(L"RifeEngine");
+    s.rife.backend = static_cast<int>(LoadDword(L"RifeBackend", 0));
+    s.rife.precision = static_cast<int>(LoadDword(L"RifePrecision", 0));
+    s.rife.multiplier = static_cast<int>(LoadDword(L"RifeMultiplier", 2));
+    s.rife.flowScale = static_cast<float>(LoadDword(L"RifeFlowScalePct", 100)) / 100.0f;
+    s.rife.sceneChangeFallback = LoadDword(L"RifeSceneFallback", 1) != 0;
+    s.rife.showTimings = LoadDword(L"RifeShowTimings", 1) != 0;
+    s.rife.Clamp();
     return s;
 }
 
@@ -140,7 +163,22 @@ void SaveSettings(const Settings& s) {
     SaveDword(L"OverlayScale", s.overlayScale);
     SaveDword(L"OverlayOpacity", s.overlayOpacity);
     SaveDword(L"AlwaysOnTop", s.alwaysOnTop);
+    SaveDword(L"FsrUpscaling", s.fsrUpscaling);
     SaveInputSettings(s.input);
+    WriteRegString(L"NireEngine", s.nire.enginePath);
+    SaveDword(L"NirePrecision", s.nire.precision);
+    SaveDword(L"NireTileMode", s.nire.tileMode);
+    SaveDword(L"NireTileSize", s.nire.tileSize);
+    SaveDword(L"NireTileOverlap", s.nire.tileOverlap);
+    SaveDword(L"NireTemporal", s.nire.temporal);
+    SaveDword(L"NireShowTimings", s.nire.showTimings);
+    WriteRegString(L"RifeEngine", s.rife.enginePath);
+    SaveDword(L"RifeBackend", s.rife.backend);
+    SaveDword(L"RifePrecision", s.rife.precision);
+    SaveDword(L"RifeMultiplier", s.rife.multiplier);
+    SaveDword(L"RifeFlowScalePct", static_cast<DWORD>(std::lround(s.rife.flowScale * 100.0f)));
+    SaveDword(L"RifeSceneFallback", s.rife.sceneChangeFallback);
+    SaveDword(L"RifeShowTimings", s.rife.showTimings);
 }
 
 // Keeps Windows from parking this process on efficiency cores / low clocks,
@@ -255,11 +293,18 @@ public:
         MSG message{};
         bool quit = false;
         while (!quit) {
+            // Experimental frame generation may ask for timed presents; its
+            // waitable timer joins the capture event. Null = classic loop.
+            const HANDLE pacing = renderer_.PacingTimer();
+            const HANDLE handles[] = {frameEvent_, pacing};
+            const DWORD count = pacing ? 2 : 1;
             const DWORD wait = MsgWaitForMultipleObjectsEx(
-                1, &frameEvent_, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                count, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if (wait == WAIT_OBJECT_0) {
                 OnFrameReady();
-            } else if (wait == WAIT_OBJECT_0 + 1) {
+            } else if (pacing && wait == WAIT_OBJECT_0 + 1) {
+                renderer_.OnPacingTimer();
+            } else if (wait == WAIT_OBJECT_0 + count) {
                 while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                     if (message.message == WM_QUIT) { quit = true; break; }
                     TranslateMessage(&message);
@@ -353,10 +398,60 @@ private:
 
     void ApplyPicture() {
         renderer_.SetFsrUpscaling(settings_.fsrUpscaling);
-        renderer_.SetFrameGeneration(settings_.frameGeneration);
+        renderer_.SetFrameGeneration(settings_.frameGeneration && !settings_.rife.enabled);
         renderer_.SetSharpness(kSharpLevels[settings_.sharpLevel]);
         renderer_.SetRangeOverride(settings_.rangeMode);
         renderer_.SetVSync(settings_.vsync);
+    }
+
+    // Creates, reconfigures or destroys the experimental stages to match the
+    // Experimental tab. A stage that can't start switches its toggle back off
+    // and leaves the reason on screen; nothing falls back silently.
+    void ApplyExperimental() {
+        settings_.nire.Clamp();
+        settings_.rife.Clamp();
+        if (!settings_.nire.enabled) {
+            if (nireStage_) { renderer_.SetUpscaleStage(nullptr); nireStage_ = nullptr; }
+        } else if (!nireStage_ || !nireStage_->Configure(settings_.nire)) {
+            renderer_.SetUpscaleStage(nullptr);
+            nireStage_ = nullptr;
+            std::wstring error;
+            auto stage = CreateNireStage(renderer_.Device(), settings_.nire, error);
+            nireError_ = error;
+            if (stage) {
+                nireStage_ = stage.get();
+                renderer_.SetUpscaleStage(std::move(stage));
+            } else {
+                settings_.nire.enabled = false;
+            }
+        }
+        if (!settings_.rife.enabled) {
+            if (rifeStage_) { renderer_.SetFrameGenStage(nullptr); rifeStage_ = nullptr; }
+        } else if (!rifeStage_ || !rifeStage_->Configure(settings_.rife)) {
+            renderer_.SetFrameGenStage(nullptr);
+            rifeStage_ = nullptr;
+            std::wstring error;
+            auto stage = CreateRifeStage(renderer_.Device(), settings_.rife, error);
+            rifeError_ = error;
+            if (stage) {
+                rifeStage_ = stage.get();
+                renderer_.SetFrameGenStage(std::move(stage));
+            } else {
+                settings_.rife.enabled = false;
+            }
+        }
+        ApplyPicture();
+    }
+
+    static StageStatus IdleStatus(bool available, const std::wstring& error) {
+        StageStatus st;
+        st.available = available;
+        st.state = !available ? StageState::Unavailable :
+                   error.empty() ? StageState::Off : StageState::Error;
+        st.detail = !error.empty() ? error :
+            available ? std::wstring(L"Ready. Choose an engine and switch it on.")
+                      : std::wstring(L"Not built into this version of DirectView yet.");
+        return st;
     }
 
     void ApplyAudioLevels() {
@@ -423,6 +518,19 @@ private:
                 case UiCommand::CaptureInput:
                     if (input_.Captured()) EndInputCapture(); else BeginInputCapture();
                     break;
+                case UiCommand::ExperimentalChanged: ApplyExperimental(); break;
+                case UiCommand::ChooseEngineFile: {
+                    const auto path = PickFile(hwnd_,
+                        L"Engines and models (*.engine;*.plan;*.trt;*.onnx)\0*.engine;*.plan;*.trt;*.onnx\0All files\0*.*\0");
+                    if (path.empty()) break;
+                    (e.index == 0 ? settings_.nire.enginePath : settings_.rife.enginePath) = path;
+                    ApplyExperimental();
+                    break;
+                }
+                case UiCommand::ClearEngineFile:
+                    (e.index == 0 ? settings_.nire.enginePath : settings_.rife.enginePath).clear();
+                    ApplyExperimental();
+                    break;
             }
             settingsDirty_ = true;
         }
@@ -460,6 +568,12 @@ private:
         info.inputStats = inputStats_;
         info.pad = input_.CurrentPad();
         info.inputCaptured = input_.Captured();
+        info.latencyHistory.assign(latencyHistory_.begin(), latencyHistory_.end());
+        info.fpsHistory.assign(fpsHistory_.begin(), fpsHistory_.end());
+        info.videoWidth = frameWidth_;
+        info.videoHeight = frameHeight_;
+        info.nire = nireStage_ ? nireStage_->Status() : IdleStatus(NireBackendAvailable(), nireError_);
+        info.rife = rifeStage_ ? rifeStage_->Status() : IdleStatus(RifeBackendAvailable(), rifeError_);
         return info;
     }
 
@@ -476,6 +590,8 @@ private:
     void OnFrameReady() {
         if (capture_.TryConsume(frame_)) {
             lastFrameTick_ = GetTickCount64();
+            frameWidth_ = frame_.format.width;
+            frameHeight_ = frame_.format.height;
             renderer_.Render(frame_);
             // Two separately measured legs, same QPC clock:
             //   USB:  driver frame timestamp -> app receives decoded frame
@@ -515,6 +631,13 @@ private:
         appLatencyMs_ = appSamples_ ? appSumMs_ / appSamples_ : 0.0;
         latencySumMs_ = appSumMs_ = 0.0;
         latencySamples_ = appSamples_ = 0;
+        // One sample a second for the overlay sparklines.
+        if (VideoFlowing()) {
+            latencyHistory_.push_back(static_cast<float>(pipelineLatencyMs_ + appLatencyMs_));
+            fpsHistory_.push_back(static_cast<float>(measuredInputFps_));
+            while (latencyHistory_.size() > 60) latencyHistory_.pop_front();
+            while (fpsHistory_.size() > 60) fpsHistory_.pop_front();
+        }
         if (ui_.SettingsOpen() && ++outputRefresh_ % 3 == 0) outputs_ = ListAudioOutputs();
         if (settingsDirty_) { SaveSettings(settings_); settingsDirty_ = false; }
         rpStatus_ = remote_.Status();
@@ -528,6 +651,8 @@ private:
         std::wstring displayTitle = title;
         if (settings_.fsrUpscaling) displayTitle += L" | FSR 1 EASU";
         if (settings_.frameGeneration) displayTitle += L" | 30-in-60 interpolation (requested)";
+        if (nireStage_) displayTitle += L" | NIRE";
+        if (rifeStage_) displayTitle += L" | RIFE";
         SetWindowTextW(hwnd_, displayTitle.c_str());
         TryReconnect();
         Redraw();
@@ -659,10 +784,15 @@ private:
                 renderer_.SetFsrUpscaling(!renderer_.FsrUpscaling());
                 SetWindowTextW(hwnd_, renderer_.FsrUpscaling()
                     ? L"PS5 DirectView | FSR 1 EASU: on" : L"PS5 DirectView | FSR 1 EASU: off");
+                settingsDirty_ = true;
                 Redraw(); return true;
             case VK_F7:
                 settings_.frameGeneration = !settings_.frameGeneration;
-                renderer_.SetFrameGeneration(!renderer_.FrameGeneration());
+                if (settings_.frameGeneration && settings_.rife.enabled) {
+                    settings_.rife.enabled = false; // one frame generator at a time
+                    ApplyExperimental();
+                }
+                renderer_.SetFrameGeneration(settings_.frameGeneration);
                 SetWindowTextW(hwnd_, renderer_.FrameGeneration()
                     ? L"PS5 DirectView | Motion interpolation: 30-in-60 (experimental)"
                     : L"PS5 DirectView | Motion interpolation: off");
@@ -674,6 +804,7 @@ private:
                 break;
             case VK_TAB: ui_.ToggleSettings(); break;
             case 'P': ui_.OpenController(); break;
+            case 'X': ui_.OpenExperimental(); break;
             case VK_F5: RefreshDevices(); return true;
             case 'M': settings_.muted = !settings_.muted; ApplyAudioLevels(); break;
             case 'H': settings_.hud = !settings_.hud; break;
@@ -867,6 +998,12 @@ private:
     ULONGLONG fpsLastTick_ = 0;
     std::uint64_t fpsLastCount_ = 0;
     double measuredInputFps_ = 0.0;
+    std::deque<float> latencyHistory_, fpsHistory_;
+    unsigned frameWidth_ = 0, frameHeight_ = 0;
+    // Experimental stages are owned by the renderer; these are borrowed views.
+    INireStage* nireStage_ = nullptr;
+    IRifeStage* rifeStage_ = nullptr;
+    std::wstring nireError_, rifeError_;
     bool rendererReady_ = false;
     bool fullscreen_ = false;
     bool trackingMouse_ = false;

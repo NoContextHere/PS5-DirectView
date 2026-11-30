@@ -14,6 +14,17 @@ See [frame generation controls and limitations](FRAME-GENERATION.md).
 On Windows, use F6 for upscaling and F7 for interpolation; on Mac, use View.
 Interpolation adds delay and does not change the console game's rendering FPS.
 
+**This build (UI refresh + Experimental tab)**
+- Settings now have three tabs: Video & audio, Controller, and **Experimental** (press X).
+- The Experimental tab holds frame generation (the built-in 30-in-60 shader and RIFE) and
+  NIRE neural upscaling. NIRE and RIFE are switched off at every start and show their
+  measured median / P95 / P99 timings while running. Default builds don't include their
+  GPU backends yet; the tab says so instead of pretending.
+- The performance overlay shows FPS and total latency up front, a capture-card vs app
+  latency bar, and a 60-second latency sparkline. The top bar shows live FPS / latency pills.
+- The "no signal" screen shows which step is missing: device, capture, or HDMI signal.
+- Developer map of the frame path and the experimental hooks: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 **Video**
 - Shows the capture card full screen (or windowed) using Direct3D 11.
 - Always draws the newest frame. There's no frame queue in the app, and V-Sync is off by default.
