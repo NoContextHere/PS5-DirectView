@@ -13,12 +13,9 @@ on:
         description: Pre-release tag to create, e.g. v1.4.0-test.2
         required: true
         type: string
-  push:
-    branches: ['claude/project-thread-ry1ier']
-    paths: ['.github/workflows/prerelease-gpu.yml', '.github/scripts/**', '.github/prerelease-notes.md', 'src/**', 'CMakeLists.txt']
 
 env:
-  RELEASE_TAG: ${{ inputs.tag || 'v1.4.0-test.1' }}
+  RELEASE_TAG: ${{ inputs.tag }}
   TRT_VERSION: '11.5.0.63'
 
 permissions:
