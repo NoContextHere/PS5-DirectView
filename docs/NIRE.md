@@ -17,23 +17,32 @@ RTX 2070 Super, and the full workflow from captures to a running engine.
 | Synthetic degradation, datasets, session-based split | Built |
 | Dataset quality control | Built (`check_dataset.py`) |
 | Training: Charbonnier + SSIM + edge, optional perceptual, AMP, accumulation, clipping, resume, VRAM logging | Built (`train.py`) |
+| Training: re-parameterised blocks (folded into plain 3x3 convs at export) and an average of the weights (EMA) | Built; the gain on game footage is not measured yet |
 | ONNX export FP16/FP32 + ONNX Runtime check | Built (`export_onnx.py`) |
+| Any ONNX upscaler, not just NIRE's own: x1.5/x2/x4, RGB or BGR, 0..1 / 0..255 / -1..1, input sizes in multiples of 2-64 | Built: model sidecar schema 2, `import_model.py` measures it for you |
+| Output size: model native, or fitted into 3840x2160 with an antialiased resample (e.g. x2 on 1440p) | Built, fused into the output kernel |
+| Engine cache per GPU and TensorRT version, rebuilt in the background when the capture size changes | Built (`%LOCALAPPDATA%\PS5DirectView\nire\engines`) |
+| Default model per GPU when none is chosen | Hook built (`NireDefaultModel.cpp`); no default model is installed yet |
 | TensorRT engine build (Python and in-app from `.onnx`), version/GPU sidecar | Built |
 | PyTorch vs TensorRT numerical validation | Built (`validate_engine.py`), needs a GPU |
 | Benchmarks with median / P95 / P99, preset sweep | Built (`benchmark.py`), needs a GPU |
 | Quality evaluation vs bilinear/bicubic on unseen sessions | Built (`evaluate.py`) |
-| In-app stage: CUDA/D3D11 interop, no CPU copies, no queue, tiling, timings, drop count | Built (`src/experimental/nire/`) |
+| In-app stage: CUDA/D3D11 interop, no CPU copies, at most one frame on the GPU, tiling, timings, drop count | Built (`src/experimental/nire/`) |
 | Trained weights | **None shipped.** You train them on your PC with your captures. |
 | RTX 2070 Super benchmark numbers | **Not measured yet.** Needs your PC. |
 | NIRE-T1 (temporal) | Not built. Design notes below. |
 | INT8 | Not built. Notes below. |
 | HDR | Out of scope by decision: NIRE stays 8-bit SDR end to end, which keeps the path short. Dataset QC rejects HDR frames so they never reach training. |
 
-What was tested in this change: 29 Python tests (model shapes, untrained
-model is exactly bilinear, tiled output equals full-frame output in float64,
-losses, degradation, every QC check, and a CPU train -> resume -> FP32/FP16
-ONNX export -> ONNX Runtime check), the C++ tiling tests, and compile checks of
-the CUDA/TensorRT code against the TensorRT 11.5 headers and `nvcc -arch=sm_75`.
+What is tested: 55 Python tests (model shapes, untrained model is exactly
+bilinear, re-parameterised blocks fold exactly, tiled output equals full-frame
+output in float64, losses, degradation, every QC check, `import_model.py` on
+hand-built models with known answers, and a CPU train -> resume -> FP32/FP16
+ONNX export -> ONNX Runtime check); the C++ tests (JSON and sidecar parsing,
+engine cache names, tiling, and a CPU run of the exact per-pixel resample code
+the GPU uses, which checks that tiles + resampling give the same image as one
+full-frame pass and write every output pixel exactly once); and compile checks
+of the CUDA/TensorRT code against the TensorRT 11.5 headers and `nvcc -arch=sm_75`.
 The D3D11 interop and the stage could only be syntax-checked off Windows; the
 first real run on your PC is the first end-to-end test. On a synthetic test
 set a "small" model reached +1.9 dB PSNR over bilinear after 1,000 CPU steps,
@@ -171,6 +180,20 @@ bilinear so you can see the actual gain. For bigger experiments on another
 GPU (cloud or a friend's PC), copy the dataset and run the same command; the
 result is still deployable on the 2070 Super as long as you keep the preset.
 
+Two things in the configs make a small model better without making it
+slower in DirectView:
+
+- `model.rep: true` trains every 3x3 conv as a 3x3 + 1x1 (+ identity) block.
+  The extra branches make training easier; `export_onnx.py` folds them into
+  one plain 3x3 conv, so the exported model has exactly the cost of the plain
+  preset. This is the RepVGG / ECBSR technique used by most fast SR models.
+- `train.ema: 0.999` keeps a running average of the weights. Validation,
+  `best.pth` and exports use the average, which is usually a little better and
+  steadier than the last step's weights; `--resume` continues the raw weights.
+
+Neither has been measured on game footage yet; compare against
+`--set model.rep=false --set train.ema=0` with `evaluate.py` if in doubt.
+
 Loss weights (`loss:` in the config): `charbonnier_weight` 1.0, `ssim_weight`
 0.2, `edge_weight` 0.1, perceptual 0. These are starting points, not tuned
 values. To study them, train short runs that differ in one weight
@@ -203,9 +226,49 @@ python benchmark.py --engine exports/gta6.engine --input-size 2560x1440
 
 `export_onnx.py` refuses untrained checkpoints (an untrained NIRE is exactly
 bilinear, by design) unless `--allow-untrained` is passed for pipeline tests.
+It writes `<name>.nire.json` next to the model (see "Model sidecar" below);
+`--name` sets the name DirectView shows. The precision of the ONNX file is the
+precision of the engine (TensorRT 11 is strongly typed), so `--precision fp16`
+(the default) is the fast one.
+
 You can skip `build_engine.py`: select the `.onnx` in DirectView and it builds
-and caches an engine for your GPU on first use (a few minutes; frames pass
-through unchanged meanwhile).
+an engine for your GPU on first use (a few minutes; frames pass through
+unchanged meanwhile). Engines are cached in
+`%LOCALAPPDATA%\PS5DirectView\nire\engines`, named after the model, GPU,
+TensorRT version and input size, and keyed on the model file's size and date,
+so a re-exported model or a driver/TensorRT update gets a fresh engine instead
+of a stale one. The cache works for models in read-only folders too. Each
+capture size gets its own engine: switching from 1080p to 1440p builds a new
+one in the background while frames pass through. Only one engine builds at a
+time (NIRE and RIFE share the builder), and they share one timing cache per GPU,
+which makes later builds faster.
+
+### 5b. Use a model you didn't train
+
+Any ONNX super-resolution model with one image input (1 x 3 x H x W) can run in
+NIRE, for example an x2 or x4 "compact" model from the community. Run it
+through `import_model.py` first:
+
+```
+python import_model.py --onnx 2x_compact.onnx --output models/2x_compact_fp16.onnx --fp16 \
+    --name "Compact x2" --license CC-BY-4.0 --source-url https://example.com/model
+```
+
+On the CPU, with no GPU needed, it measures the scale, the input multiple the
+model needs (models that pixel-unshuffle by 4 need sizes in multiples of 4),
+the value range (0..1, 0..255 or -1..1, by checking which one reproduces a
+smooth test image) and the receptive radius (from an impulse response, for
+seam-free tiles). With `--fp16` it converts the weights to FP16 and checks the
+difference. It then writes the sidecar. Colour order can't be measured: pass
+`--color-order bgr` for models trained on OpenCV images. Models that make the
+image smaller, have more than one input, or don't reproduce a smooth image in
+any range are refused with the reason.
+
+Keep the cost in mind (Reality check, point 1). On an RTX 2070 Super, stay
+with "compact"-sized models (a few hundred GFLOP per 1440p frame at most);
+ESRGAN-sized models are for much faster GPUs, and even there not in real time
+at 4K. A model that needs more than the frame budget makes DirectView repeat
+frames.
 
 ### 6. Run in DirectView
 
@@ -220,8 +283,18 @@ Copy TensorRT's DLLs (`nvinfer_11.dll`, `nvonnxparser_11.dll` and the
 `nvinfer_builder_resource*.dll` files from `TensorRT/bin`) next to
 `PS5DirectView.exe`. The CUDA runtime is linked statically. Then open
 **Experimental > NIRE**, pick the `.engine` or `.onnx`, and switch it on.
-The card shows state, backend, stage time (median/P95/P99), inference time,
-frames processed and dropped, and VRAM.
+With no model picked, DirectView uses the default model for your GPU if one is
+installed, and says so if none is.
+
+**Output size**: "Fit 4K" (default) shows the model's output as is when it is
+4K or smaller, and resamples it down to fit 3840x2160 when it is bigger (an x2
+model on 1440p makes 5120x2880). The resample is an antialiased tent filter
+fused into the output kernel, so it costs no extra pass or buffer. "Model
+native" keeps the full output size (DirectView then scales it for the window).
+
+The card shows the model (name, scale, output size, and padding if any), state,
+backend, stage time (median/P95/P99), inference time, frames processed and
+dropped, and VRAM.
 
 ## Inference path
 
@@ -230,14 +303,21 @@ Per frame, on the render thread (`src/experimental/nire/NireStage.cpp`):
 1. The renderer converts the capture to BGRA8 (`rgbTexture_`), as before.
 2. NIRE maps that texture and its 4K output texture into CUDA
    (`cudaGraphicsMapResources` orders this after the D3D11 work, no CPU wait).
-3. A kernel packs BGRA8 into the engine's FP16 NCHW input buffer.
+3. A kernel packs BGRA8 into the engine's NCHW input buffer (FP16 or FP32, as
+   the model file says), in the model's channel order and value range. When
+   the model needs sizes in multiples of 4 or 8, the input is padded by
+   repeating the edge pixels (models handle that far better than black).
 4. `enqueueV3` runs the engine (context, buffers and weights created once).
-5. A kernel writes the result into the output texture; unmapping orders it
-   before the present pass.
+5. A kernel writes the result into the output texture, cropping the padding
+   and resampling to the output size if needed; unmapping orders it before the
+   present pass.
 
 No CPU copies, no disk, no frame queue. Buffers are allocated once per shape
 and reused. Timings use CUDA events that are read back later, so measuring
-adds no sync point. Dropped frames are counted from capture sequence gaps.
+adds no sync point. At most one NIRE frame is on the GPU at a time: if the
+previous one isn't finished when a new capture arrives, DirectView shows the
+last output again instead of queueing work (which would add latency every
+frame). Those repeats count as dropped, next to the capture sequence gaps.
 
 Three numbers, measured separately:
 
@@ -251,8 +331,8 @@ Three numbers, measured separately:
 Off by default. Tiles are fixed-size squares with overlap; edge tiles shift
 inward instead of shrinking, and only the centre of each tile is kept. When
 the overlap is at least the model's receptive radius (written into the
-export's `.nire.json`), tiled output is identical to full-frame output, which
-is tested. DirectView raises a too-small overlap automatically and says so.
+`.nire.json`), tiled output is identical to full-frame output, which is
+tested, including with the output resample. DirectView raises a too-small overlap automatically and says so.
 "Auto" uses tiles only when the full frame does not fit (out of memory or
 outside the engine's shape profile); "On" always tiles. Benchmark both with
 `benchmark.py --tile 512` before turning it on; for these small models full
@@ -260,9 +340,36 @@ frame is expected to be faster.
 
 ### Out of memory
 
-Engine load checks free VRAM first. A failed allocation stops the stage with a
-message (or, with tiling on Auto, switches to tiles) and frames pass through.
-DirectView keeps running.
+Engine load checks free VRAM first. A failed allocation, while loading or
+running, stops the stage with a message (or, with tiling on Auto, switches to
+tiles) and frames pass through. DirectView keeps running.
+
+## Model sidecar
+
+Every model can have `<model>.nire.json` next to it (for a `.engine`, the
+engine's own `.json` is read if there is no `.nire.json`). `export_onnx.py`
+and `import_model.py` write it. All fields are optional; unknown ones are
+ignored, so files from newer tools still load.
+
+| Field | Meaning | Default |
+|---|---|---|
+| `schema` | 2 (schema 1, from older NIRE exports, still loads) | |
+| `kind` | `"upscaler"`; anything else is refused | upscaler |
+| `name` | Shown in DirectView | file name |
+| `arch` | Informational, e.g. `nire-sr1` | |
+| `scale` | Checked against the engine's real shapes, which win | measured |
+| `input_multiple` | Input width/height must be a multiple of this; DirectView pads | 1 |
+| `receptive_radius` | Input pixels one pixel's influence reaches; the minimum tile overlap | 32 |
+| `color_order` | `"rgb"` or `"bgr"` | rgb |
+| `input_range`, `output_range` | Tensor values for black and white, e.g. `[0, 255]` or `[-1, 1]` | `[0, 1]` |
+| `precision` | Informational; the file's real precision decides | |
+| `trained` | `false` shows a warning (an untrained NIRE is bilinear) | |
+| `license`, `source_url` | Where the weights come from | |
+
+Model folders: models are found wherever you pick them. The default model for
+a GPU is chosen by `NireDefaultModelPath` in
+`src/experimental/nire/NireDefaultModel.cpp` from the GPU's compute
+capability, SM count and VRAM and the capture size.
 
 ## Not built yet
 

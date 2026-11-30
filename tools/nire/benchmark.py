@@ -29,7 +29,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nire.checkpoint import load_checkpoint  # noqa: E402
-from nire.model import ModelConfig, build_model, estimate_cost  # noqa: E402
+from nire.model import ModelConfig, build_model, deploy_model, estimate_cost  # noqa: E402
 from nire.tiling import tiled_forward  # noqa: E402
 
 
@@ -107,6 +107,7 @@ def main() -> int:
         results.append({"name": Path(args.engine).name, "backend": "tensorrt", **run(runner, x_u8, args.iters, args.warmup)})
     elif args.checkpoint:
         model, cfg, _ = load_checkpoint(args.checkpoint, allow_untrained=True)
+        model = deploy_model(model)  # time the network that actually ships (rep blocks folded)
         results.append({"name": Path(args.checkpoint).name, "backend": f"pytorch-{args.precision}",
                         "tile": args.tile, **run(torch_fn(model, cfg), x_u8, args.iters, args.warmup)})
     else:

@@ -11,8 +11,8 @@
 
 struct NireSettings {
     bool enabled = false;
-    StageStringT enginePath;   // TensorRT engine (.engine/.plan) or ONNX model
-    int precision = 0;         // 0 FP16, 1 FP32, 2 INT8
+    StageStringT enginePath;   // TensorRT engine (.engine/.plan) or ONNX model; empty = default for this GPU
+    int outputSize = 1;        // 0 model's native size, 1 fit within 3840x2160 (resampled when bigger)
     int tileMode = 0;          // 0 off (full frame), 1 auto, 2 on
     int tileSize = 512;        // px, multiple of 64
     int tileOverlap = 32;      // px
@@ -20,9 +20,13 @@ struct NireSettings {
     bool showTimings = true;   // stage timings in the performance overlay
 
     void Clamp() {
-        precision = std::clamp(precision, 0, 2);
+        outputSize = std::clamp(outputSize, 0, 1);
         tileMode = std::clamp(tileMode, 0, 2);
         tileSize = std::clamp((tileSize + 32) / 64 * 64, 128, 1024);
         tileOverlap = std::clamp(tileOverlap, 0, 128);
     }
 };
+
+// The box "fit within 4K" resamples into.
+constexpr int kNireFitWidth = 3840;
+constexpr int kNireFitHeight = 2160;

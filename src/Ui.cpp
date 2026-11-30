@@ -1348,12 +1348,15 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
     // ------------------------------------------------ NIRE
     NireSettings& n = s.nire;
     y = SectionTitle(y, L"NIRE \x00B7 NEURAL UPSCALER");
-    y = StageCard(y, L"NIRE-SR1", info.nire);
+    y = StageCard(y, L"NIRE", info.nire);
     y = ToggleRow(y, L"Neural upscaling", L"Rebuilds detail from the captured image on the GPU",
                   n.enabled, changed);
     if (info.nire.available) {
-        y = FileRow(y, L"Engine or model", n.enginePath, 0);
-        y = Segmented(y, L"Precision", {L"FP16", L"FP32", L"INT8"}, n.precision, changed);
+        y = FileRow(y, n.enginePath.empty() ? L"Model: default for this GPU (or choose your own)" : L"Model",
+                    n.enginePath, 0);
+        // Precision is not a setting: it comes from the model file (TensorRT 11 is strongly typed)
+        // and the status card shows it. Output size decides what happens to x2/x4 models on big inputs.
+        y = Segmented(y, L"Output size", {L"Model native", L"Fit 4K"}, n.outputSize, changed);
         y = Segmented(y, L"Tiled inference", {L"Off", L"Auto", L"On"}, n.tileMode, changed);
         if (n.tileMode == 2) {
             y = SliderRow(y, L"Tile size", n.tileSize, 128, 1024, L" px", changed);

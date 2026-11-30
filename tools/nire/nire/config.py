@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 DEFAULTS: dict = {
-    "model": {"preset": "small", "scale": "1.5"},
+    "model": {"preset": "small", "scale": "1.5", "rep": True},  # rep: see nire/model.py
     "data": {
         "root": "dataset",
         "game": None,                # train one game-specific model at a time
@@ -30,6 +30,7 @@ DEFAULTS: dict = {
         "warmup_steps": 1000,
         "amp": True,                 # FP16 autocast + GradScaler (Turing has no BF16)
         "grad_clip": 1.0,            # 0 disables
+        "ema": 0.999,                # weight averaging for validation/export; 0 disables
         "val_every": 2000,
         "save_every": 2000,
         "log_every": 50,
