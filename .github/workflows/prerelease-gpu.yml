@@ -1,0 +1,153 @@
+name: Pre-release (with NIRE + RIFE)
+
+# Builds two Windows packages and publishes them as a GitHub pre-release:
+#   * ...-windows-x64-nvidia.zip  NIRE + RIFE compiled in (CUDA 13 + TensorRT 11),
+#                                 with the TensorRT DLLs next to the exe.
+#   * ...-windows-x64.zip         the standard build (no CUDA/TensorRT needed).
+# The runners have no GPU, so the GPU paths are compiled here but only ever
+# run on your PC.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Pre-release tag to create, e.g. v1.4.0-test.2
+        required: true
+        type: string
+  push:
+    branches: ['claude/project-thread-ry1ier']
+    paths: ['.github/workflows/prerelease-gpu.yml', '.github/scripts/**', '.github/prerelease-notes.md']
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || 'v1.4.0-test.1' }}
+  TRT_VERSION: '11.5.0.63'
+
+permissions:
+  contents: write
+
+jobs:
+  nvidia:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install CUDA 13 + TensorRT 11
+        shell: pwsh
+        run: .github\scripts\install-gpu-sdks.ps1 -TrtVersion $env:TRT_VERSION
+
+      - name: Install Ninja
+        run: python -m pip install ninja
+
+      - name: Configure (NIRE + RIFE on)
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DDIRECTVIEW_ENABLE_NIRE=ON -DDIRECTVIEW_ENABLE_RIFE=ON ^
+            "-DCMAKE_CUDA_ARCHITECTURES=75-real;86-real;89-real;120" ^
+            "-DCUDAToolkit_ROOT=%CUDA_PATH%" "-DCMAKE_CUDA_COMPILER=%CUDA_PATH%\bin\nvcc.exe" ^
+            "-DTENSORRT_ROOT=%TENSORRT_ROOT%"
+
+      - name: Build app + tests
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake --build build --parallel --target PS5DirectView InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests
+
+      - name: Tests (CPU-side; no GPU on the runner)
+        shell: pwsh
+        run: |
+          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','NireTests','RifePacingTests','FrameGenerationTests') {
+            Write-Host "== $t"; & "build\$t.exe"; if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
+      - name: Check the exe really has NIRE + RIFE
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object FullName -like '*Hostx64\x64*' | Select-Object -First 1
+          $deps = & $dumpbin.FullName /nologo /dependents build\PS5DirectView.exe
+          $deps
+          if (-not ($deps -match 'nvinfer_11\.dll')) { throw 'exe does not link TensorRT: NIRE/RIFE are not in this build' }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "PS5DirectView-$env:RELEASE_TAG-windows-x64-nvidia"
+          New-Item -ItemType Directory $name, "$name\docs" | Out-Null
+          Copy-Item build\PS5DirectView.exe, build\PS5DirectView.pdb, README.md, LICENSE, FRAME-GENERATION.md $name
+          Copy-Item docs\NIRE.md, docs\RIFE-FRAME-GENERATION.md, docs\DIAGNOSTICS.md "$name\docs"
+          Copy-Item third_party\README.md "$name\THIRD_PARTY.md"
+          Copy-Item test-1080p60.mp4 $name
+          Copy-Item tools -Destination "$name\tools" -Recurse
+          # TensorRT runtime + builder DLLs (redistributable under NVIDIA's TensorRT license).
+          Get-ChildItem $env:TENSORRT_BIN -Filter '*.dll' |
+            Where-Object { $_.Name -match '^(nvinfer_11|nvonnxparser_11|nvinfer_builder_resource.*)\.dll$' } |
+            ForEach-Object { Write-Host "  + $($_.Name) $([math]::Round($_.Length/1MB)) MB"; Copy-Item $_.FullName $name }
+          if (-not (Test-Path "$name\nvinfer_11.dll")) { throw 'nvinfer_11.dll was not packaged' }
+          Compress-Archive -Path $name -DestinationPath "$name.zip" -CompressionLevel Optimal
+          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+          Write-Host "$name.zip: $([math]::Round((Get-Item "$name.zip").Length/1MB)) MB"
+          "CUDA $env:CUDA_REDIST_VERSION, TensorRT $env:TRT_VERSION" | Out-File -Encoding ascii sdk-versions.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nvidia
+          path: |
+            PS5DirectView-*-nvidia.zip
+            PS5DirectView-*-nvidia.zip.sha256
+            sdk-versions.txt
+          if-no-files-found: error
+
+  standard:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel --target PS5DirectView
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "PS5DirectView-$env:RELEASE_TAG-windows-x64"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item build\Release\PS5DirectView.exe, build\Release\PS5DirectView.pdb, README.md, LICENSE, FRAME-GENERATION.md $name
+          Copy-Item third_party\README.md "$name\THIRD_PARTY.md"
+          Copy-Item test-1080p60.mp4 $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: standard
+          path: |
+            PS5DirectView-*-windows-x64.zip
+            PS5DirectView-*-windows-x64.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: [nvidia, standard]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          versions="$(cat dist/sdk-versions.txt | tr -d '\r')"
+          rm dist/sdk-versions.txt
+          sed "s/@SDK_VERSIONS@/$versions/; s/@COMMIT@/${GITHUB_SHA::7}/" .github/prerelease-notes.md > notes.md
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release edit "$RELEASE_TAG" --notes-file notes.md --prerelease
+          else
+            gh release create "$RELEASE_TAG" dist/* --target "$GITHUB_SHA" --prerelease \
+              --title "$RELEASE_TAG (test build: NIRE + RIFE)" --notes-file notes.md
+          fi
