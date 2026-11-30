@@ -34,7 +34,7 @@ jobs:
         run: cmake --build build --parallel
 
       - name: Build tests
-        run: cmake --build build --target InputTests CryptoTests ExperimentalTests --parallel
+        run: cmake --build build --target InputTests CryptoTests ExperimentalTests NireTests --parallel
 
       - name: Input tests
         run: ./build/InputTests
@@ -44,6 +44,9 @@ jobs:
 
       - name: Experimental tests
         run: ./build/ExperimentalTests
+
+      - name: NIRE tests
+        run: ./build/NireTests
 
       - name: Check bundle layout
         run: |

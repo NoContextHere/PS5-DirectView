@@ -15,3 +15,15 @@ src.zip
 .vscode/
 Thumbs.db
 desktop.ini
+
+# NIRE training data and outputs (tools/nire)
+tools/nire/dataset/
+tools/nire/checkpoints/
+tools/nire/exports/
+tools/nire/crops/
+__pycache__/
+.pytest_cache/
+*.pth
+*.onnx
+*.engine
+*.timing.cache
