@@ -13,7 +13,6 @@
 #include "RifeStage.h"
 
 #include "D3D11CudaInterop.h"
-#include "FrameGeneration.h"
 #include "ImageKernels.h"
 #include "RifeBackend.h"
 #include "RifeKernels.h"
@@ -173,7 +172,7 @@ public:
         if (timer_) CancelWaitableTimer(timer_);
         ReleaseInterop();
         pacer_.Reset();
-        cadence60_.Reset();
+        phase_.Reset();
         havePrev_ = false;
         fpsEstimate_ = 0;
         lastReceive_ = 0;
@@ -293,9 +292,12 @@ private:
         };
         make(prevTex_, prevSrv_);
         make(outTex_, outSrv_);
+        make(lastTex_, lastSrv_);
         texW_ = f.width; texH_ = f.height;
         prev_ = std::make_unique<dvtrt::RegisteredTexture>(prevTex_.Get(), dvtrt::RegisteredTexture::Access::ReadOnly);
         out_ = std::make_unique<dvtrt::RegisteredTexture>(outTex_.Get(), dvtrt::RegisteredTexture::Access::WriteDiscard);
+        last_ = std::make_unique<dvtrt::RegisteredTexture>(lastTex_.Get(), dvtrt::RegisteredTexture::Access::ReadOnly);
+        haveLast_ = false;
         RegisterCurrent(f.texture);
         havePrev_ = false;
     }
@@ -309,9 +311,11 @@ private:
     }
 
     void ReleaseInterop() {
-        cur_.reset(); prev_.reset(); out_.reset(); // unregister before the textures go
+        cur_.reset(); prev_.reset(); out_.reset(); last_.reset(); // unregister before the textures go
         curRef_.Reset();
         prevSrv_.Reset(); prevTex_.Reset(); outSrv_.Reset(); outTex_.Reset();
+        lastSrv_.Reset(); lastTex_.Reset();
+        haveLast_ = false;
         texW_ = texH_ = 0;
         havePrev_ = false;
     }
@@ -323,6 +327,28 @@ private:
         ctx->CopyResource(prevTex_.Get(), c.texture);
         prevSequence_ = c.sequence;
         havePrev_ = true;
+    }
+
+    // Mean luma change (0..255) from the previous capture frame, for 30-in-60
+    // phase detection. One tiny kernel plus an 8-byte readback per frame.
+    double DiffToLastCapture(ID3D11DeviceContext* ctx, const StageFrame& c) {
+        double mean = -1.0;
+        if (haveLast_ && c.sequence == lastSequence_ + 1) {
+            const cudaStream_t s = backend_->Stream();
+            const int w = static_cast<int>(texW_), h = static_cast<int>(texH_);
+            {
+                dvtrt::MappedTextures m({last_.get(), cur_.get()}, s);
+                dvtrt::CudaCheck(RifeSceneDiff(m.Surface(0), m.Surface(1), w, h, diffSum_, s), "RIFE phase diff");
+                dvtrt::CudaCheck(cudaMemcpyAsync(diffHost_, diffSum_, sizeof(*diffHost_), cudaMemcpyDeviceToHost, s),
+                                 "RIFE phase diff readback");
+            }
+            dvtrt::CudaCheck(cudaStreamSynchronize(s), "RIFE phase diff");
+            mean = static_cast<double>(*diffHost_) / (static_cast<double>((w + 7) / 8) * ((h + 7) / 8));
+        }
+        ctx->CopyResource(lastTex_.Get(), c.texture);
+        lastSequence_ = c.sequence;
+        haveLast_ = true;
+        return mean;
     }
 
     // RIFE(prev, current) -> out. Blocks until the GPU is done (the result
@@ -388,7 +414,7 @@ private:
             o << std::fixed << "Passing frames through: capture is ~" << fpsEstimate_
               << " fps. RIFE needs a 30 fps capture, or 30 fps content in a 60 Hz capture.";
             fallback_ = o.str();
-            pacer_.Reset(); cadence60_.Reset();
+            pacer_.Reset(); phase_.Reset();
             KeepAsPrevious(ctx, c);
             return false;
         }
@@ -396,24 +422,28 @@ private:
         double gpuMs = 0;
 
         if (cadenceMode_ == rife::InputCadence::Doubled60) {
-            // Same fixed cadence as the built-in interpolator: sample every
-            // other capture frame, present the midpoint on the sampled frame
-            // and the real image on the next capture tick.
-            switch (cadence60_.Next(true, 60.0, c.sequence)) {
-                case FrameGenerationCadence::Step::Seed:
-                    KeepAsPrevious(ctx, c);
-                    return false;
-                case FrameGenerationCadence::Step::Endpoint:
-                case FrameGenerationCadence::Step::Passthrough:
-                    return false;
-                case FrameGenerationCadence::Step::Midpoint:
-                    if (!havePrev_ || !Interpolate(gpuMs)) { KeepAsPrevious(ctx, c); return false; }
-                    present(OutFrame(c));
-                    ++generated_;
-                    KeepAsPrevious(ctx, c);
-                    return true;
+            // 30 fps content in a 60 Hz capture: every game frame arrives
+            // twice. Measure which capture parity brings new content, show
+            // mid(previous, new) on the new frame and the real image on its
+            // duplicate one tick later. Unlike a fixed cadence this cannot
+            // lock onto the wrong phase (midpoint after the real frame).
+            const double d = DiffToLastCapture(ctx, c);
+            if (d < 0) { phase_.Reset(); havePrev_ = false; return false; } // gap: relock
+            phase_.Add(c.sequence, d);
+            const int parity = phase_.NewContentParity();
+            if (parity < 0) {
+                fallback_ = "60 Hz capture without a steady 30 fps game cadence (static image or a 60 fps game): "
+                            "passing frames through.";
+                havePrev_ = false;
+                return false;
             }
-            return false;
+            if (static_cast<int>(c.sequence & 1) != parity) return false; // duplicate: shows the real frame
+            const bool pair = havePrev_ && c.sequence == prevSequence_ + 2;
+            if (!pair || !Interpolate(gpuMs)) { KeepAsPrevious(ctx, c); return false; }
+            present(OutFrame(c));
+            ++generated_;
+            KeepAsPrevious(ctx, c);
+            return true;
         }
 
         // Native 30 fps capture: timed presents.
@@ -471,7 +501,12 @@ private:
     HANDLE timer_ = nullptr;
 
     rife::RifePacer pacer_;
-    FrameGenerationCadence cadence60_;
+    rife::PhaseDetector phase_;
+    ComPtr<ID3D11Texture2D> lastTex_;
+    ComPtr<ID3D11ShaderResourceView> lastSrv_;
+    std::unique_ptr<dvtrt::RegisteredTexture> last_;
+    bool haveLast_ = false;
+    std::uint64_t lastSequence_ = 0;
     rife::InputCadence cadenceMode_ = rife::InputCadence::Unsupported;
     double fpsEstimate_ = 0;
     LONGLONG lastReceive_ = 0;

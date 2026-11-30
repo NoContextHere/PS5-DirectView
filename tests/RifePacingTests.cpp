@@ -100,6 +100,29 @@ int main() {
         require(near(p.IntervalMs(), T, 0.05), "pause ignored");
     }
 
+    // 30-in-60 phase detection.
+    {
+        PhaseDetector d;
+        for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, (q % 2) ? 6.0 : 0.0); // odd frames new
+        require(d.NewContentParity() == 1, "odd parity carries content");
+        d.Reset();
+        for (std::uint64_t q = 1; q <= 4; ++q) d.Add(q, (q % 2) ? 0.0 : 6.0);
+        require(d.NewContentParity() == -1, "needs a few frames to lock");
+        for (std::uint64_t q = 5; q <= 20; ++q) d.Add(q, (q % 2) ? 0.0 : 6.0);
+        require(d.NewContentParity() == 0, "even parity carries content");
+        d.Reset();
+        for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, 5.0);
+        require(d.NewContentParity() == -1, "true 60 fps passes through");
+        d.Reset();
+        for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, 0.0);
+        require(d.NewContentParity() == -1, "static image passes through");
+        // Phase flips (game hitch): follows within a few frames.
+        d.Reset();
+        for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, (q % 2) ? 6.0 : 0.0);
+        for (std::uint64_t q = 21; q <= 32; ++q) d.Add(q, (q % 2) ? 0.0 : 6.0);
+        require(d.NewContentParity() == 0, "re-locks after a phase flip");
+    }
+
     // Percentiles.
     {
         TimingStats s;

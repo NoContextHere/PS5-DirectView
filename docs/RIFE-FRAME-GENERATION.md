@@ -40,7 +40,7 @@ Frame data never leaves the GPU. The only CPU readback is one 8-byte number
 | Capture reports | What RIFE does |
 |---|---|
 | ~30 fps (29–31), e.g. 1440p30 | On each real frame N: build mid(N-1, N), show it at once, show N half an input interval later. 30 in, 60 out. |
-| ~60 fps carrying 30 fps content | Same fixed cadence as the built-in interpolator: sample every other frame, show the midpoint on the sampled tick and the real frame on the next tick. |
+| ~60 fps carrying 30 fps content | Measures which capture frames bring new content (each game frame arrives twice), shows the midpoint on the new frame and the real image on its duplicate one tick later. A static picture or a real 60 fps game is detected and passed through. |
 | anything else | Pass-through, and the Experimental tab says why. |
 
 Latest-frame rule: nothing is queued. If frame N+1 arrives while N's real
@@ -181,9 +181,10 @@ capture/export.
   present). Making it asynchronous with an event the main loop waits on would
   free the thread during inference; the capture thread is unaffected either
   way.
-* The 60 Hz mode uses a fixed sampling phase, like the built-in interpolator;
-  automatic duplicate-frame phase detection would remove a 50% chance of
-  sampling the wrong phase after a reseed.
+* The 60 Hz mode locks onto the new-content phase by measuring frame
+  differences (`PhaseDetector` in `RifePacer.h`), so it cannot show a
+  midpoint after the real frame it leads to. The built-in shader
+  interpolator still uses a fixed phase. The thresholds are starting values.
 * The scene-cut threshold (mean luma difference 38/255) is a starting value;
   tune it with real footage.
 * SDR only: everything after YUV→RGB is 8-bit BGRA (see docs/ARCHITECTURE.md).

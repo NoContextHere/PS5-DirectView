@@ -116,6 +116,36 @@ private:
     double lastArrival_ = -1.0, intervalMs_ = kDefaultInterval, lastPresent_ = -1e9;
 };
 
+// 60 Hz capture carrying 30 fps content: each game frame arrives twice.
+// Instead of guessing the phase (the built-in interpolator samples a fixed
+// parity, which after a reseed can be the duplicate and then shows the
+// midpoint *after* the real frame it leads to: backwards judder), measure
+// which capture parity brings new content. meanDiff is the mean luma change
+// (0..255) from the previous capture frame.
+class PhaseDetector {
+public:
+    void Reset() { ema_[0] = ema_[1] = 0; count_ = 0; }
+    void Add(std::uint64_t sequence, double meanDiff) {
+        double& e = ema_[sequence & 1];
+        e += 0.25 * (meanDiff - e);
+        if (count_ < 1000) ++count_;
+    }
+    // Parity (0/1) of the frames that carry new game frames, or -1 when the
+    // signal is not clearly 30-in-60 (static image, 60 fps game, or still
+    // locking: then frames pass through untouched).
+    int NewContentParity() const {
+        if (count_ < 8) return -1;
+        const int hi = ema_[1] > ema_[0] ? 1 : 0;
+        const double h = ema_[hi], l = ema_[1 - hi];
+        if (h < 0.3) return -1;            // nothing is moving
+        if (h < 4.0 * l + 0.2) return -1;  // both parities change: real 60 fps
+        return hi;
+    }
+private:
+    double ema_[2]{};
+    int count_ = 0;
+};
+
 // Fixed-size ring of timings with p50/p95/p99, for the Experimental tab.
 // Not thread-safe; owned by the render thread.
 class TimingStats {
