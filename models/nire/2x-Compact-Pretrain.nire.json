@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "kind": "upscaler",
+  "name": "Compact x2 pretrain",
+  "arch": "compact",
+  "scale": 2,
+  "input_multiple": 1,
+  "receptive_radius": 19,
+  "color_order": "rgb",
+  "input_range": [
+    0,
+    1
+  ],
+  "output_range": [
+    0,
+    1
+  ],
+  "precision": "fp16",
+  "trained": true,
+  "license": "WTFPL",
+  "source_url": "https://openmodeldb.info/models/2x-Compact-Pretrain",
+  "author": "zarxrax",
+  "params": 600652,
+  "gflops_1080p_to_4k": 2481.9,
+  "source_checkpoint": "2x-Compact-Pretrain.pth",
+  "source_sha256": "abdd8f7610fabb1a583ead857e5f3b37da9a8b7865129ba1bad1cf173df8ade7",
+  "onnx_sha256": "46895be3e496979c805ae92a8718c3a09271a06625c27d460aa3119c37bcbdb1",
+  "onnx_check": {
+    "max_abs": 0.0010215044021606445,
+    "psnr_db": 73.5
+  }
+}

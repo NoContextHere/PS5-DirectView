@@ -1,0 +1,28 @@
+{
+  "format": 2,
+  "model": "rife-v4.22",
+  "architecture": "4.22",
+  "display_name": "RIFE 4.22",
+  "precision": "fp16",
+  "scale": 1.0,
+  "dynamic": true,
+  "pad_multiple": 32,
+  "timestep_input": "timestep",
+  "inputs": [
+    "img0",
+    "img1",
+    "timestep"
+  ],
+  "output": "mid",
+  "layout": "NCHW RGB float16 [0,1]",
+  "opset": 17,
+  "checkpoint_sha256": "549df85a6e5b55c4488864b21d4c9b35f415070bbb62c22c3cb6bf788c3d4af5",
+  "onnx_sha256": "70be9dddac9d3a94d2feb30f88526cc668062cd72a9fb3d922f076687d2a5b18",
+  "torch": "2.15.0+cu132",
+  "kind": "framegen",
+  "name": "RIFE 4.22",
+  "license": "MIT",
+  "source_url": "https://github.com/hzwer/Practical-RIFE",
+  "author": "hzwer (Practical-RIFE)",
+  "gflops_1080p": 241.2
+}

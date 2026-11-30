@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "kind": "upscaler",
+  "name": "HFA2k Compact x2 multijpg (anime)",
+  "arch": "compact",
+  "scale": 2,
+  "input_multiple": 1,
+  "receptive_radius": 20,
+  "color_order": "rgb",
+  "input_range": [
+    0,
+    1
+  ],
+  "output_range": [
+    0,
+    1
+  ],
+  "precision": "fp16",
+  "trained": true,
+  "license": "CC-BY-4.0",
+  "source_url": "https://openmodeldb.info/models/2x-HFA2k-compact-multijpg",
+  "author": "Helaman",
+  "params": 600652,
+  "gflops_1080p_to_4k": 2481.9,
+  "source_checkpoint": "2x-HFA2k-compact-multijpg.pth",
+  "source_sha256": "19cf4ab7da0f970964962637eb9b4ec81d99b4bea1afff3d889689e79327cdbb",
+  "onnx_sha256": "5bc7019931c8daaefcd26100541ebddf230cc591236229af9fc5eb5df1d81b51",
+  "onnx_check": {
+    "max_abs": 0.002774477005004883,
+    "psnr_db": 68.5
+  }
+}

@@ -3,6 +3,10 @@
 to PS5DirectView.exe in GPU builds.
 
     python build_pack.py --rife-weights <dir with flownet_v4.*.pkl> --out <repo root>
+        [--sr-weights <fetch.py output>] [--reuse]
+
+--reuse keeps model files that are already in models/ (only new entries are
+exported), so adding a model does not rewrite the ones that ship already.
 
 The trained NIRE checkpoints live in checkpoints/ next to this script (weights
 only, a few hundred KB each); the RIFE weights come from Practical-RIFE
@@ -71,21 +75,24 @@ def nire_gflops(model_config: dict, width: int, height: int) -> float:
 def build_upscaler(u: dict, root: Path, args) -> dict:
     onnx = root / "nire" / f"{u['id']}.onnx"
     side_path = onnx.with_suffix(".nire.json")
+    reuse = args.reuse and onnx.exists() and side_path.exists()
     if u.get("source", "nire") == "nire":
         ckpt = Path(args.nire_checkpoints) / u["checkpoint"]
-        run([sys.executable, str(TOOLS / "nire" / "export_onnx.py"), "--checkpoint", str(ckpt), "--output", str(onnx),
-             "--precision", u.get("precision", "fp16"), "--name", u["name"]])
-        inline_weights(onnx)
+        if not reuse:
+            run([sys.executable, str(TOOLS / "nire" / "export_onnx.py"), "--checkpoint", str(ckpt), "--output", str(onnx),
+                 "--precision", u.get("precision", "fp16"), "--name", u["name"]])
+            inline_weights(onnx)
         side = json.loads(side_path.read_text())
         if not side.get("trained"):
             raise SystemExit(f"{ckpt} is not a trained checkpoint")
         side["gflops_1080p_to_4k"] = round(nire_gflops(side["model_config"], 1920, 1080), 1)
         side["gflops_1440p"] = round(nire_gflops(side["model_config"], 2560, 1440), 1)
     else:  # a ready-made model, e.g. from OpenModelDB (export_sr.py measures and checks it)
-        ckpt = next(p for p in (Path(args.sr_weights) / "sr").iterdir() if p.stem == u["checkpoint"])
-        run([sys.executable, str(HERE / "export_sr.py"), "--checkpoint", str(ckpt), "--output", str(onnx),
-             "--name", u["name"], "--license", u["license"], "--source-url", u["source_url"],
-             "--author", u.get("author", ""), "--precision", u.get("precision", "fp16")])
+        if not reuse:
+            ckpt = next(p for p in (Path(args.sr_weights) / "sr").iterdir() if p.stem == u["checkpoint"])
+            run([sys.executable, str(HERE / "export_sr.py"), "--checkpoint", str(ckpt), "--output", str(onnx),
+                 "--name", u["name"], "--license", u["license"], "--source-url", u["source_url"],
+                 "--author", u.get("author", ""), "--precision", u.get("precision", "fp16")])
         side = json.loads(side_path.read_text())
     side.update({"license": u["license"], "source_url": u["source_url"], "author": u.get("author", "")})
     if u.get("training"):
@@ -99,9 +106,10 @@ def build_upscaler(u: dict, root: Path, args) -> dict:
 def build_framegen(f: dict, root: Path, args) -> dict:
     onnx = root / "rife" / f"{f['id']}.onnx"
     ckpt = Path(args.rife_weights) / f["checkpoint"]
-    run([sys.executable, str(TOOLS / "rife" / "export_onnx.py"), "--model", f["version"], "--checkpoint", str(ckpt),
-         "--precision", f.get("precision", "fp16"), "--scale", str(f["scale"]), "--output", str(onnx)])
     side_path = Path(str(onnx) + ".json")
+    if not (args.reuse and onnx.exists() and side_path.exists()):
+        run([sys.executable, str(TOOLS / "rife" / "export_onnx.py"), "--model", f["version"], "--checkpoint", str(ckpt),
+             "--precision", f.get("precision", "fp16"), "--scale", str(f["scale"]), "--output", str(onnx)])
     side = json.loads(side_path.read_text())
     # Catalog fields; DirectView's RIFE sidecar reader ignores keys it does not know.
     side.update({"kind": "framegen", "name": f["name"], "license": f["license"], "source_url": f["source_url"],
@@ -120,14 +128,20 @@ def main() -> int:
                     help="folder holding the NIRE training runs named in defaults.json (default: the ones in the repo)")
     ap.add_argument("--sr-weights", default="", help="fetch.py output, for ready-made upscalers")
     ap.add_argument("--out", required=True, help="where models/ is written (the repository root)")
+    ap.add_argument("--reuse", action="store_true", help="keep model files already in models/; export only new ones")
     args = ap.parse_args()
 
     cfg = json.loads(Path(args.defaults).read_text())
     root = Path(args.out) / "models"
+    keep = set()
+    if args.reuse:
+        keep = {root / "nire" / f"{u['id']}{ext}" for u in cfg["upscalers"] for ext in (".onnx", ".nire.json")}
+        keep |= {root / "rife" / f"{f['id']}{ext}" for f in cfg["framegen"] for ext in (".onnx", ".onnx.json")}
     for sub in ("nire", "rife"):
         (root / sub).mkdir(parents=True, exist_ok=True)
         for old in (root / sub).iterdir():  # a rebuilt pack never keeps files the defaults dropped
-            old.unlink()
+            if old not in keep:
+                old.unlink()
 
     entries = [build_upscaler(u, root, args) for u in cfg["upscalers"]]
     entries += [build_framegen(f, root, args) for f in cfg["framegen"]]
@@ -149,12 +163,12 @@ def main() -> int:
     manifest = {"schema": 1, "_comment": cfg.get("_comment", ""), "rules": cfg["rules"], "models": entries}
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
-    lines = ["# Licences of the default models", "",
+    lines = ["# Licences of the bundled models", "",
              "These weight files are not DirectView's code; each keeps the licence listed here.",
              "Why each GPU gets which file: docs/MODELS.md.", ""]
     for e in entries:
-        lines.append(f"- `{e['file']}`: {e['name']}. {e['license']}. By {e['author'] or 'see source'}. "
-                     f"Source: {e['source_url']}")
+        lines.append(f"- `{e['file']}`: {e['name']}{' (extra)' if e.get('extra') else ''}. {e['license']}. "
+                     f"By {e['author'] or 'see source'}. Source: {e['source_url']}")
     lines += ["", *cfg.get("license_notes", [])]
     (root / "LICENSES.md").write_text("\n".join(lines) + "\n")
     total = sum(e["bytes"] for e in entries)
