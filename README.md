@@ -13,12 +13,22 @@ GPU features I'm working on:
 - **RIFE frame generation** ("No Context FG", any RIFE 4.22 to 4.26 model), running in TensorRT inside DirectView itself.
 
 > **Read this first.** NIRE and RIFE are experimental. Both are built and unit-tested, but **neither has
-> been run on a real GPU yet**, so there are no performance numbers. They're off by default, not in the
-> default build, and switched off again every time the app starts. Everything else works like the
+> been run on a real GPU yet**, so there are no performance numbers. They're only in the NVIDIA download,
+> off by default, and switched off again every time the app starts. Everything else works like the
 > original DirectView.
 
 The capture, rendering, Remote Play and input code is the work of the original project (credits at the
 bottom). Bug reports about the experimental features belong here, not upstream.
+
+## Download
+
+Get the latest zip from the [Releases page](https://github.com/NoContextHere/PS5-DirectView/releases),
+unzip it anywhere and run `PS5DirectView.exe`. Windows 10/11 x64 only.
+
+| Download | For |
+|---|---|
+| `PS5DirectView-<version>-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580+. NIRE and RIFE included, with the TensorRT runtime and the models. About 1 GB. |
+| `PS5DirectView-<version>-windows-x64.zip` | Any other GPU. The same app without NIRE and RIFE. |
 
 ## What's new in this build
 
@@ -40,16 +50,20 @@ bottom). Bug reports about the experimental features belong here, not upstream.
 
 ### NIRE neural upscaler
 
-NIRE takes the captured frame (for example 1440p or 1080p) and reconstructs a 4K image with a tiny
-game-specific network running in TensorRT on an NVIDIA GPU. It stays on the GPU the whole way: no CPU
+NIRE takes the captured frame (for example 1440p or 1080p) and reconstructs a 4K image with a small
+neural network running in TensorRT on an NVIDIA GPU. It stays on the GPU the whole way: no CPU
 copies, no frame queue. When it's too slow for a frame, the last output is shown again and the frame is
 counted as dropped, never queued.
 
 What you need to know:
 
-- **No trained weights ship with it yet.** You train a model per game on your own captures, using the tools
-  in `tools/nire/`. That means you need **4K captures for training** (a capture device that records 4K, or
-  the PS5's own 4K screenshots with HDR off).
+- **Models ship with it.** With no file chosen, DirectView picks one of its own NIRE x2 models for your
+  GPU ([docs/MODELS.md](docs/MODELS.md)). The `models\nire` folder also has four ready-made upscalers from
+  OpenModelDB to try. They score better, but cost 1,260 to 2,500 GFLOP per 1080p frame, so expect them
+  to keep up only on the fastest cards, if at all.
+- For the best result in one game, train your own model on your own captures with the tools in
+  `tools/nire/`. That needs **4K captures for training** (a capture device that records 4K, or the PS5's
+  own 4K screenshots with HDR off).
 - Or bring an existing ONNX upscaler (x1.5, x2 or x4): `tools/nire/import_model.py` measures it, converts it
   to FP16 if you like, and writes the small `.nire.json` that tells DirectView how to feed it. x2/x4 output
   bigger than 4K is resampled to fit.
@@ -64,9 +78,10 @@ Full guide (record, check, train, evaluate, export, run): [docs/NIRE.md](docs/NI
 
 RIFE turns 30 fps into 60 fps (from a 30 fps capture, or from a 60 Hz signal carrying a 30 fps game), and
 60 into 120 when your display runs at 120 Hz or more. It uses [Practical-RIFE](https://github.com/hzwer/Practical-RIFE)
-models (4.22 to 4.26, lite and heavy), exported once to ONNX and built into a TensorRT engine on your own
-GPU the first time you use it at a capture size (cached afterwards). ONNX Runtime CUDA is an optional
-fallback backend. It never runs on the CPU.
+models. The NVIDIA download has RIFE 4.25 lite, 4.25 and 4.25 heavy (one is picked for your GPU when you
+don't choose a file) and eight more versions to choose from in `models\rife`; any RIFE 4.6 or 4.13 to 4.26
+model exported with `tools/rife` works too. The model is built into a TensorRT engine on your own GPU the
+first time you use it at a capture size (cached afterwards). It never runs on the CPU.
 
 What you need to know:
 
@@ -90,8 +105,8 @@ Full guide (models, export, build, first run, logs, what to measure): [docs/RIFE
 - **Your capture card sets the resolution, not the PS5.** Many cheap USB cards (MS2109/MS2130 class) only
   output 1080p over USB, even with a 4K signal going in. Check what Windows actually negotiates before
   exporting a model for 1440p.
-- **NVIDIA only**, with a recent stack: driver R580+, CUDA 13.x, TensorRT 11.x (which still supports
-  Turing / RTX 20-series).
+- **NVIDIA only**: GTX 16 / RTX 20 (Turing) or newer, driver R580+. The NVIDIA download brings the
+  TensorRT 11.5 runtime with it and has the CUDA runtime built in, so the driver is all you install.
 - **Not measured yet.** No inference times, latency or stability numbers exist for either feature until
   someone runs them on real hardware. Treat any number you see as an estimate unless it came from your PC.
 
@@ -128,9 +143,10 @@ The original author measured about 15–17 ms of USB capture delay and 0.5–1 m
 - Windows 10 or 11, x64
 - A UVC capture card that shows up as a normal camera
 - For mouse and keyboard: PS5 and PC on the same local network, Remote Play enabled on the PS5
+- For NIRE / RIFE: the NVIDIA download and an NVIDIA GTX 16 / RTX 20 or newer with driver R580+
 - To build: Visual Studio 2022 ("Desktop development with C++") and CMake 3.23+
-- For NIRE / RIFE only: an NVIDIA GPU, driver R580+, CUDA Toolkit 13.x, TensorRT 11.x for Windows,
-  and Python 3.10–3.12 for the model tools
+- To build NIRE / RIFE: CUDA Toolkit 13.x and TensorRT 11.x for Windows as well; Python 3.10–3.12 for the
+  model tools
 
 ## Building
 
@@ -161,8 +177,8 @@ Then copy TensorRT's DLLs (`nvinfer_11.dll`, `nvonnxparser_11.dll` and the build
 `PS5DirectView.exe`. The model export and training steps are in the two docs linked above.
 
 Everything the default build needs is in `third_party/` and gets compiled in. Nothing is downloaded during
-the build. Official releases of the original app are on the
-[upstream releases page](https://github.com/babymonie/PS5-DirectView/releases); this build is built from source.
+the build. Releases of this build are on the [Releases page](https://github.com/NoContextHere/PS5-DirectView/releases);
+the original app's are on the [upstream releases page](https://github.com/babymonie/PS5-DirectView/releases).
 
 ## PS5 settings
 
@@ -258,6 +274,8 @@ third_party/            chiaki-ng protocol core, mbedtls, nanopb, jerasure, FSR 
 
 CI builds the Release exe and runs the tests on every push and pull request
 (`.github/workflows/build-windows.yml`); the NIRE Python tools have their own workflow.
+`.github/workflows/release.yml` (run by hand) builds both release zips, the NVIDIA one with CUDA 13 and
+TensorRT 11, and attaches them to a draft release that is checked and published by hand.
 
 ## Logs and crash reports
 
@@ -298,8 +316,13 @@ build adds the UI refresh, the Experimental tab, NIRE and the RIFE integration o
   [vs-rife](https://github.com/HolyWu/vs-rife) by HolyWu (MIT). Both notices are in
   `third_party/rife/LICENSE`. Full list of what was and wasn't used: section 8 of
   [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).
-- TensorRT, CUDA and ONNX Runtime are NVIDIA / Microsoft SDKs you install yourself; they aren't
-  redistributed here.
+- **Bundled models** (NVIDIA download, `models\`): RIFE weights by hzwer (MIT); upscalers from
+  [OpenModelDB](https://openmodeldb.info) by Helaman (CC-BY-4.0) and zarxrax (WTFPL), converted to FP16
+  ONNX; DirectView's own NIRE models, trained on Blender Foundation open films (CC-BY 3.0). Every file
+  and its licence is listed in `models/LICENSES.md`.
+- **TensorRT**: the NVIDIA download includes NVIDIA's TensorRT 11.5 DLLs, redistributed unmodified under
+  the NVIDIA TensorRT licence (see `TensorRT-NOTICE.txt` in the zip); they aren't covered by the AGPL.
+  CUDA's runtime is linked in. To build, you install CUDA and TensorRT yourself.
 
 Because chiaki-ng is AGPL-3.0, DirectView and this fork are **AGPL-3.0** too (see `LICENSE`). If you share
 builds, share the source with them. MIT-licensed RIFE code and weights are compatible with that.

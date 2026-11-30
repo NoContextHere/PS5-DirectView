@@ -1,0 +1,82 @@
+# PS5 DirectView v1.4.0: No Context Edition
+
+The first full release of this build: a reworked settings UI, the
+**Experimental** tab with the **RIFE** frame generator and the **NIRE**
+upscaler, ready-to-use models for both, picked for your GPU, plus logs and crash
+reports. DirectView is now Windows-only.
+
+> **Please read before trying NIRE or RIFE.** Both are compiled with CUDA 13.5
+> and TensorRT 11.5 and pass their CPU-side tests, but **neither has ever run on
+> a real NVIDIA GPU**: the build machines have none. There are no speed or
+> latency measurements yet. Both start switched off every time, and if one can't
+> start, the Experimental tab says why and switches it off again. The log
+> (F9) records what happened. If you try them, a log of the run is the most
+> useful bug report there is.
+
+## Downloads
+
+| File | For |
+|---|---|
+| `PS5DirectView-v1.4.0-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580 or newer. Everything is included: NIRE + RIFE, the TensorRT 11.5 runtime and the models. Unzip and run. |
+| `PS5DirectView-v1.4.0-windows-x64.zip` | Any other PC. The same app without NIRE and RIFE (the Experimental tab says so). Small and no GPU requirements. |
+
+Each zip has a `.sha256` file next to it. Windows 10 or 11, x64.
+
+The first time NIRE or RIFE runs a model at a capture size, TensorRT builds an
+engine for your GPU, which can take a few minutes. It happens once: the engine
+is cached under `%LOCALAPPDATA%\PS5DirectView` and reused after that.
+
+## What's new since v1.3.0
+
+**RIFE frame generation** (Experimental tab, X)
+- RIFE runs in TensorRT inside DirectView: 30 fps to 60, and 60 to 120 on a
+  120 Hz+ display. Frames stay on the GPU the whole way.
+- Any RIFE 4.x model the exporter makes: 4.6 and 4.13 to 4.26, lite and heavy.
+  `tools/rife` now builds all of them and was checked against vs-rife's own
+  networks (identical output for every version).
+- Detects which frames of a 60 Hz signal are new on a 30 fps game, paces the
+  output evenly ("Smooth") or as early as possible ("Low latency"), keeps still
+  HUD and text from the real frames, and shows the real frame on scene cuts.
+
+**NIRE upscaler** (Experimental tab)
+- Upscales the capture to 4K with a small network in TensorRT.
+- Runs DirectView's own NIRE models or any ONNX upscaler (x1.5, x2, x4);
+  `tools/nire/import_model.py` writes the small file that tells DirectView how
+  to feed one. Training tools for your own game are in `tools/nire`.
+
+**Models included** (NVIDIA download, `models\` folder; docs/MODELS.md)
+{{MODELS}}
+
+**Everything else**
+- Settings split into Video & audio, Controller and Experimental tabs, FPS and
+  latency pills in the top bar, a clearer performance overlay (H) and a
+  "no signal" screen that says which step is missing.
+- F10 hides the whole DirectView overlay for a clean picture.
+- Session logs, crash dumps and hang reports in `%LOCALAPPDATA%\PS5DirectView`
+  (F9 opens the folder, Ctrl+F9 turns on verbose logging).
+- The Experimental tab only offers what your build can run.
+- A full clean-up of dead and duplicated code.
+- **Windows only.** The macOS port could not be built or tested any more and
+  has been removed. v1.3.0 is the last version of this build with it; the
+  original DirectView by babymonie still has its own macOS port.
+
+## Good to know
+
+- RIFE adds delay: about 16.7 ms on a 30 fps game, on top of the capture card.
+  Controls still respond at the game's own frame rate. Leave it off when
+  responsiveness matters more than smoothness.
+- Everything is SDR. Turn HDR off on the PS5.
+- Many USB capture cards deliver 1080p over USB even with a 4K signal going in.
+  NIRE and RIFE work on whatever the card really sends.
+- Not built yet: temporal NIRE (NIRE-T1) and INT8 engines.
+- The shader-based 30-in-60 interpolator (F7) and FSR 1 (F6) from v1.3.0 work
+  on any GPU, as before.
+
+## Licences
+
+DirectView is AGPL-3.0. The bundled models keep their own licences, listed in
+`models\LICENSES.md`: RIFE weights by hzwer (MIT), upscalers by Helaman
+(CC-BY-4.0) and zarxrax (WTFPL) from OpenModelDB, converted to FP16 ONNX, and
+DirectView's own NIRE models. The TensorRT DLLs in the NVIDIA download are
+NVIDIA's, redistributed unmodified under the NVIDIA TensorRT licence
+(`TensorRT-NOTICE.txt`).
