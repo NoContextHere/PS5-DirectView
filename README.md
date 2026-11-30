@@ -188,6 +188,7 @@ After that it's just Connect (or "connect when DirectView starts") and F8.
 | X | Experimental tab |
 | F11 / Alt+Enter / double-click | fullscreen |
 | H | stats overlay |
+| F10 | hide the whole DirectView overlay (bars, stats, crosshair, image); F10 again (or the switch in Settings, Tab) brings it back; remembered between launches |
 | C | crosshair |
 | M | mute |
 | S / R / V | sharpening / colour range / V-Sync |

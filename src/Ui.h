@@ -36,6 +36,9 @@ struct Settings {
     int volume = 100;
     bool muted = false;
     bool hud = false;
+    // Clean view: nothing is drawn over the game image (bars, stats, crosshair,
+    // image overlay, toasts) until it is turned off again (F10 or Settings).
+    bool cleanView = false;
     bool crosshair = false;
     int crossStyle = 0;
     int crossColor = 0;
@@ -187,6 +190,7 @@ private:
     float DrawControllerTab(float y, Settings& s, const UiInfo& info);
     float DrawExperimentalTab(float y, Settings& s, const UiInfo& info);
     void DrawCaptureToast(const D2D1_SIZE_F& size, const UiInfo& info);
+    void DrawCleanViewHint(const D2D1_SIZE_F& size);
 
     ID2D1DeviceContext* ctx_ = nullptr;
     Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_;
@@ -218,6 +222,8 @@ private:
     PairForm pair_;
     bool wasCaptured_ = false;
     ULONGLONG capturedTick_ = 0;
+    bool wasClean_ = false;
+    ULONGLONG cleanTick_ = 0;
 };
 
 #else

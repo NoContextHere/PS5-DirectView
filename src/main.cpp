@@ -163,6 +163,7 @@ Settings LoadSettings() {
     s.volume = static_cast<int>(std::min<DWORD>(LoadDword(L"Volume", 100), 100));
     s.muted = LoadDword(L"Muted", 0) != 0;
     s.hud = LoadDword(L"Hud", 0) != 0;
+    s.cleanView = LoadDword(L"CleanView", 0) != 0;
     s.crosshair = LoadDword(L"Crosshair", 0) != 0;
     s.crossStyle = static_cast<int>(std::min<DWORD>(LoadDword(L"CrossStyle", 0), 3));
     s.crossColor = static_cast<int>(std::min<DWORD>(LoadDword(L"CrossColor", 0), 5));
@@ -204,6 +205,7 @@ void SaveSettings(const Settings& s) {
     SaveDword(L"Volume", s.volume);
     SaveDword(L"Muted", s.muted);
     SaveDword(L"Hud", s.hud);
+    SaveDword(L"CleanView", s.cleanView);
     SaveDword(L"Crosshair", s.crosshair);
     SaveDword(L"CrossStyle", s.crossStyle);
     SaveDword(L"CrossColor", s.crossColor);
@@ -776,10 +778,10 @@ private:
 
     void LogSettings() {
         LOG_INFO("app", "Settings: sharpen %d, range %d, vsync %d, FSR %d, audio %d (output \"%s\", vol %d%s), "
-                 "HUD %d, always-on-top %d, input %s",
+                 "HUD %d, clean view %d, always-on-top %d, input %s",
                  settings_.sharpLevel, settings_.rangeMode, settings_.vsync ? 1 : 0, settings_.fsrUpscaling ? 1 : 0,
                  settings_.audioEnabled ? 1 : 0, dvlog::Utf8(settings_.audioOutput).c_str(), settings_.volume,
-                 settings_.muted ? ", muted" : "", settings_.hud ? 1 : 0, settings_.alwaysOnTop ? 1 : 0,
+                 settings_.muted ? ", muted" : "", settings_.hud ? 1 : 0, settings_.cleanView ? 1 : 0, settings_.alwaysOnTop ? 1 : 0,
                  settings_.input.enabled ? "enabled" : "off");
     }
 
@@ -969,6 +971,14 @@ private:
         if (changed) Redraw();
     }
 
+    void ToggleCleanView() {
+        ui_.Activity();
+        settings_.cleanView = !settings_.cleanView;
+        LOG_INFO("app", "Clean view (overlay hidden) %s", settings_.cleanView ? "ON" : "off");
+        settingsDirty_ = true;
+        Redraw();
+    }
+
     bool OnKey(WPARAM key, LPARAM lparam) {
         const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         ui_.Activity();
@@ -1114,6 +1124,9 @@ private:
                 break;
             case WM_SYSKEYDOWN:
                 if (TryBind(KeyCode(wparam, lparam))) return 0;
+                // F10 arrives here (it is the menu key); eat it so the
+                // window menu doesn't take focus.
+                if (wparam == VK_F10 && !ui_.TextFocused()) { ToggleCleanView(); return 0; }
                 if (wparam == VK_RETURN && (lparam & (1LL << 29))) {
                     ToggleFullscreen(); return 0;
                 }
