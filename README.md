@@ -10,7 +10,7 @@ On top of the original app this build adds a modernized settings UI and an **Exp
 GPU features I'm working on:
 
 - **NIRE**, a small neural upscaler you train yourself on your own 4K captures.
-- **RIFE 4.26 frame generation** ("No Context FG"), running in TensorRT inside DirectView itself.
+- **RIFE frame generation** ("No Context FG", any RIFE 4.22 to 4.26 model), running in TensorRT inside DirectView itself.
 
 > **Read this first.** NIRE and RIFE are experimental. Both are built and unit-tested, but **neither has
 > been run on a real GPU yet**, so there are no performance numbers. They're off by default, not in the
@@ -56,25 +56,28 @@ What you need to know:
 
 Full guide (record, check, train, evaluate, export, run): [docs/NIRE.md](docs/NIRE.md).
 
-### RIFE 4.26 frame generation
+### RIFE frame generation
 
-RIFE turns 30 fps into 60 fps: from a 30 fps capture, or from a 60 Hz signal carrying a 30 fps game. It
-uses the [Practical-RIFE](https://github.com/hzwer/Practical-RIFE) v4.26 model, exported to ONNX and built
-into a TensorRT engine on your own GPU the first time you use it (cached afterwards). ONNX Runtime CUDA is
-an optional fallback backend. It never runs on the CPU.
+RIFE turns 30 fps into 60 fps (from a 30 fps capture, or from a 60 Hz signal carrying a 30 fps game), and
+60 into 120 when your display runs at 120 Hz or more. It uses [Practical-RIFE](https://github.com/hzwer/Practical-RIFE)
+models (4.22 to 4.26, lite and heavy), exported once to ONNX and built into a TensorRT engine on your own
+GPU the first time you use it at a capture size (cached afterwards). ONNX Runtime CUDA is an optional
+fallback backend. It never runs on the CPU.
 
 What you need to know:
 
 - **It adds delay.** Interpolation needs both real frames before it can make the one between them, so
-  every real frame is shown half an input interval later: **about 16.7 ms at 30 fps**, on top of your
-  capture card's own delay. Controls still respond at the game's real 30 fps. If responsiveness matters
-  more than smoothness, leave it off.
-- It only does 2x (one generated frame per real frame). Real 60 fps games and static pictures are passed
-  through. Scene cuts and late frames show the real image instead of a bad midpoint.
+  every real frame is shown at least half an input interval later: **about 16.7 ms at 30 fps**, on top of
+  your capture card's own delay. Pacing "Smooth" (default) spaces frames evenly and adds the RIFE time on
+  top; "Low latency" doesn't. Controls still respond at the game's real frame rate. If responsiveness
+  matters more than smoothness, leave it off.
+- It only does 2x (one generated frame per real frame). 60 fps games are passed through on a 60 Hz display,
+  and static pictures always. Scene cuts and late frames show the real image instead of a bad midpoint.
+- Still HUD, text and crosshairs are kept from the real frames so they don't wobble.
 - RIFE and the original 30-in-60 shader interpolator are mutually exclusive; the shader stays the default.
 - Audio isn't delayed to match.
 
-Full guide (export, build, first run, what to measure): [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).
+Full guide (models, export, build, first run, logs, what to measure): [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).
 
 ### Limits that apply to both
 
@@ -188,6 +191,7 @@ After that it's just Connect (or "connect when DirectView starts") and F8.
 | X | Experimental tab |
 | F11 / Alt+Enter / double-click | fullscreen |
 | H | stats overlay |
+| F10 | hide the whole DirectView overlay (bars, stats, crosshair, image); F10 again (or the switch in Settings, Tab) brings it back; remembered between launches |
 | C | crosshair |
 | M | mute |
 | S / R / V | sharpening / colour range / V-Sync |
@@ -243,7 +247,7 @@ src/MouseTranslator.*   mouse speed -> right stick maths
 src/RemotePlayClient.*  find / wake / pair / connect / reconnect, input-only session
 src/SecureStore.*       DPAPI storage for pairing keys
 tools/nire/             NIRE dataset checks, training, ONNX export, engine build, benchmarks
-tools/rife/             RIFE 4.26 weights download, ONNX export, validation
+tools/rife/             RIFE 4.x weights download, ONNX export, validation
 tests/                  offline tests (input maths, crypto, frame pacing, NIRE tiling) + LAN discovery check
 third_party/            chiaki-ng protocol core, mbedtls, nanopb, jerasure, FSR 1, RIFE notices
 ```
@@ -285,8 +289,8 @@ build adds the UI refresh, the Experimental tab, NIRE and the RIFE integration o
 - Remote Play protocol code: [chiaki-ng](https://github.com/streetpea/chiaki-ng), built from chiaki by
   Florian Märkl and others, who did the reverse engineering.
 - Crypto from Mbed TLS, protobuf from nanopb, FEC from jerasure / gf-complete, FSR 1 from AMD.
-- **RIFE**: the v4.26 model and weights are from [Practical-RIFE](https://github.com/hzwer/Practical-RIFE)
-  by hzwer (MIT). The IFNet v4.26 module in `tools/rife/` is adapted from
+- **RIFE**: the RIFE 4.x models and weights are from [Practical-RIFE](https://github.com/hzwer/Practical-RIFE)
+  by hzwer (MIT). The IFNet module in `tools/rife/` is adapted from
   [vs-rife](https://github.com/HolyWu/vs-rife) by HolyWu (MIT). Both notices are in
   `third_party/rife/LICENSE`. Full list of what was and wasn't used: section 8 of
   [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).

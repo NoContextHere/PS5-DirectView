@@ -1,10 +1,11 @@
-// Portable tests for the RIFE 30 -> 60 scheduler (no GPU needed).
+// Portable tests for RIFE frame-generation scheduling and model sidecars (no GPU needed).
 #include "experimental/rife/RifeModelInfo.h"
 #include "experimental/rife/RifePacer.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <string>
 #include <vector>
 
 static void require(bool ok, const char* what) {
@@ -12,151 +13,279 @@ static void require(bool ok, const char* what) {
 }
 static bool near(double a, double b, double eps = 0.05) { return std::fabs(a - b) <= eps; }
 
-int main() {
-    using namespace rife;
-    require(ClassifyCadence(30.0) == InputCadence::Native30, "30 fps is native");
-    require(ClassifyCadence(29.97) == InputCadence::Native30, "29.97 fps is native");
-    require(ClassifyCadence(59.94) == InputCadence::Doubled60, "59.94 is doubled");
-    require(ClassifyCadence(120.0) == InputCadence::Unsupported, "120 unsupported");
-    require(ClassifyCadence(std::numeric_limits<double>::quiet_NaN()) == InputCadence::Unsupported, "NaN");
+using namespace rife;
 
-    // Steady 30 fps, 10 ms inference: every pair after the first produces a
-    // midpoint, and real frames land on the even half-interval slot.
+// Drives a FramePacer like RifeStage does, with the timer firing exactly on
+// time. Returns every present time; `real` gets the real-frame delays.
+static std::vector<double> Simulate(FramePacer& p, double interval, int pictures, double (*inference)(int),
+                                    std::vector<double>* realDelay = nullptr) {
+    std::vector<double> presents;
+    for (int i = 0; i < pictures; ++i) {
+        const double a = i * interval;
+        const auto arrival = p.OnPicture(a, interval);
+        require(!arrival.presentRealNow, "the timer always fired before the next picture");
+        if (i == 0) { presents.push_back(a); p.OtherPresented(a); continue; } // no pair yet
+        const double ready = a + inference(i);
+        const double due = p.PlanMidpoint(ready);
+        require(due >= ready, "a midpoint is never shown before it exists");
+        require(p.DueAt(due - 1.0) == FramePacer::Due::None && p.DueAt(due) == FramePacer::Due::Mid, "mid due on time");
+        presents.push_back(due);
+        const double realDue = p.MidPresented(due);
+        require(p.DueAt(realDue) == FramePacer::Due::Real && near(p.NextDueMs(), realDue), "real due on time");
+        presents.push_back(realDue);
+        p.RealPresented(realDue);
+        if (realDelay) realDelay->push_back(realDue - a);
+    }
+    return presents;
+}
+
+static double Jittered10(int i) { return 10.0 + 0.5 * std::sin(i * 1.7); }  // 9.5 .. 10.5 ms
+static double Fast5(int i) { return 5.0 + 0.2 * std::cos(i * 0.9); }
+
+static void CadenceTests() {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    auto d = DecideCadence(30.0, PhaseState::Locking, 60.0);
+    require(d.kind == CadenceKind::EveryFrame && near(d.outputFps, 60.0) && near(d.pictureIntervalMs, 33.33, 0.01),
+            "30 fps capture -> 60");
+    require(DecideCadence(29.97, PhaseState::Locking, 59.0).kind == CadenceKind::EveryFrame, "29.97 on a 59 Hz mode");
+    require(DecideCadence(30.0, PhaseState::Locking, 0.0).kind == CadenceKind::EveryFrame, "unknown display = 60 Hz");
+    require(DecideCadence(25.0, PhaseState::Locking, 50.0).kind == CadenceKind::EveryFrame, "25 fps on 50 Hz");
+    require(DecideCadence(30.0, PhaseState::Locking, 50.0).kind == CadenceKind::PassThrough, "60 output on a 50 Hz display");
+
+    d = DecideCadence(59.94, PhaseState::HalfRate, 60.0);
+    require(d.kind == CadenceKind::Alternate && near(d.outputFps, 59.94) && near(d.pictureIntervalMs, 33.37, 0.01),
+            "30 fps game in 60 Hz -> 60");
+    d = DecideCadence(60.0, PhaseState::FullRate, 60.0);
+    require(d.kind == CadenceKind::PassThrough && std::string(d.why).find("120 Hz") != std::string::npos,
+            "60 fps game on a 60 Hz display: explained pass-through");
+    d = DecideCadence(60.0, PhaseState::FullRate, 144.0);
+    require(d.kind == CadenceKind::EveryFrame && near(d.outputFps, 120.0) && near(d.pictureIntervalMs, 16.67, 0.01),
+            "60 fps game on 144 Hz -> 120");
+    require(DecideCadence(59.94, PhaseState::FullRate, 119.0).kind == CadenceKind::EveryFrame, "59.94 on 119 Hz");
+    require(DecideCadence(60.0, PhaseState::Locking, 144.0).kind == CadenceKind::PassThrough, "locking passes through");
+    require(DecideCadence(60.0, PhaseState::Static, 144.0).kind == CadenceKind::PassThrough, "static passes through");
+    d = DecideCadence(120.0, PhaseState::HalfRate, 120.0);
+    require(d.kind == CadenceKind::Alternate && near(d.outputFps, 120.0), "60 fps game in a 120 Hz capture -> 120");
+    require(DecideCadence(120.0, PhaseState::FullRate, 144.0).kind == CadenceKind::PassThrough, "240 needs 240 Hz");
+    require(DecideCadence(45.0, PhaseState::FullRate, 144.0).kind == CadenceKind::PassThrough, "45 fps unsupported");
+    require(DecideCadence(nan, PhaseState::Locking, 60.0).kind == CadenceKind::PassThrough, "NaN");
+    require(NeedsPhaseDetection(59.94) && NeedsPhaseDetection(50.0) && NeedsPhaseDetection(119.88), "phase ranges");
+    require(!NeedsPhaseDetection(30.0) && !NeedsPhaseDetection(75.0), "no phase detection at 30 / 75");
+}
+
+static void PhaseTests() {
+    PhaseDetector d;
+    require(d.State() == PhaseState::Locking, "starts locking");
+    for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, (q % 2) ? 6.0 : 0.0); // odd frames new
+    require(d.State() == PhaseState::HalfRate && d.NewContentParity() == 1, "odd parity carries content");
+    d.Reset();
+    for (std::uint64_t q = 1; q <= 4; ++q) d.Add(q, (q % 2) ? 0.0 : 6.0);
+    require(d.NewContentParity() == -1 && d.State() == PhaseState::Locking, "needs a few frames to lock");
+    for (std::uint64_t q = 5; q <= 20; ++q) d.Add(q, (q % 2) ? 0.0 : 6.0);
+    require(d.NewContentParity() == 0, "even parity carries content");
+    d.Reset();
+    for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, 5.0);
+    require(d.State() == PhaseState::FullRate && d.NewContentParity() == -1, "true 60 fps is full rate");
+    d.Reset();
+    for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, 0.0);
+    require(d.State() == PhaseState::Static, "static image");
+    // Phase flips (game hitch): follows within a few frames.
+    d.Reset();
+    for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, (q % 2) ? 6.0 : 0.0);
+    for (std::uint64_t q = 21; q <= 32; ++q) d.Add(q, (q % 2) ? 0.0 : 6.0);
+    require(d.NewContentParity() == 0, "re-locks after a phase flip");
+}
+
+static void PacerTests() {
+    const double T30 = 1000.0 / 30.0, T60 = 1000.0 / 60.0;
+
+    // Smooth, 30 -> 60 with 9.5..10.5 ms inference: after warm-up every
+    // output frame is on screen for the same time (16.7 ms), and real frames
+    // wait the midpoint delay (90th percentile + 1 ms) plus half an interval.
     {
-        RifePacer p;
-        const double T = 1000.0 / 30.0;
-        std::vector<double> presents;
-        auto r0 = p.OnFrame(0.0, 1, false);
-        require(r0.presentRealNow && !r0.interpolate, "first frame shown at once");
-        presents.push_back(0.0);
-        int mids = 0;
-        for (int i = 1; i <= 60; ++i) {
-            const double t = i * T;
-            auto r = p.OnFrame(t, 1 + i, false);
-            require(!r.flushPendingReal, "timer always fired before next frame");
-            require(r.interpolate, "consecutive pair interpolates");
-            const double ready = t + 10.0;
-            require(p.MidpointReady(t, ready), "10 ms is in time");
-            presents.push_back(ready); ++mids;
-            const double due = p.ScheduleReal(t, ready);
-            require(near(due, t + T / 2), "real frame at half interval");
-            p.RealPresented(due); presents.push_back(due);
-        }
-        require(mids == 60, "one generated frame per real frame");
-        // Real-to-midpoint spacing: 16.67 ms real-to-next-mid minus inference
-        // offset; generated + real = 2 presents per input interval => 60 fps.
-        require(presents.size() == 121, "121 presents for 61 inputs");
+        FramePacer p;
+        std::vector<double> delay;
+        const auto t = Simulate(p, T30, 61, Jittered10, &delay);
+        require(t.size() == 121, "two presents per picture after the first");
+        for (size_t i = 21; i + 1 < t.size(); ++i)
+            require(near(t[i + 1] - t[i], T30 / 2, 0.6), "smooth: even spacing");
+        require(p.MidpointDelayMs() > 10.4 && p.MidpointDelayMs() < 11.6, "smooth: delay = p90 + 1 ms");
+        require(near(delay.back(), p.MidpointDelayMs() + T30 / 2, 0.01), "smooth: real frame waits delay + half");
+        require(near(p.RealDelayMs(), delay.back(), 0.01), "RealDelayMs matches the schedule");
+        require(p.LateMidpoints() == 0 && p.DroppedMidpoints() == 0, "nothing late or dropped");
     }
 
-    // Slow GPU (20 ms > 90% of 16.7 ms): the midpoint is dropped, real shown.
+    // Low latency: midpoint when ready, real frame half an interval after it
+    // arrived (uneven spacing when inference is slow, by design).
     {
-        RifePacer p;
-        p.OnFrame(0.0, 1, false);
-        auto r = p.OnFrame(33.3, 2, false);
-        require(r.interpolate, "pair accepted");
-        require(!p.MidpointReady(33.3, 53.3), "late midpoint rejected");
-        require(p.LateMidpoints() == 1, "late counted");
+        PacerConfig c; c.mode = PacingMode::LowLatency;
+        FramePacer p(c);
+        std::vector<double> delay;
+        const auto t = Simulate(p, T30, 31, Jittered10, &delay);
+        for (double d : delay) require(near(d, T30 / 2, 0.01), "low latency: real frame at half interval");
+        require(near(t[1] - 1 * T30, Jittered10(1), 0.01), "low latency: midpoint as soon as ready");
+        require(near(p.RealDelayMs(), T30 / 2, 0.01), "low latency RealDelayMs");
     }
 
-    // Next frame arrives before the scheduled real present: flush, no queue.
+    // 60 -> 120 on a fast GPU: half interval 8.3 ms, 5 ms inference fits.
     {
-        RifePacer p;
-        p.OnFrame(0.0, 1, false);
-        p.OnFrame(33.3, 2, false);
-        p.ScheduleReal(33.3, 40.0);
+        FramePacer p;
+        const auto t = Simulate(p, T60, 61, Fast5);
+        for (size_t i = 21; i + 1 < t.size(); ++i)
+            require(near(t[i + 1] - t[i], T60 / 2, 0.5), "60 -> 120 smooth spacing");
+        require(p.LateMidpoints() == 0, "5 ms is in time at 120");
+    }
+
+    // Too slow: a midpoint later than 90% of the half interval is dropped.
+    {
+        FramePacer p;
+        p.OnPicture(0.0, T30);
+        p.OnPicture(T30, T30);
+        require(p.PlanMidpoint(T30 + 16.0) < 0, "16 ms at 30 fps is too late (budget 15 ms)");
+        require(p.LateMidpoints() == 1 && !p.PendingMid() && !p.PendingReal(), "late counted, nothing pending");
+        p.OnPicture(2 * T30, T30);
+        require(p.PlanMidpoint(2 * T30 + 14.0) > 0, "14 ms is still in time");
+        FramePacer q;
+        q.OnPicture(0.0, T60);
+        require(q.PlanMidpoint(8.0) < 0, "8 ms is too late at 60 -> 120 (budget 7.5 ms)");
+    }
+
+    // Next picture arrives while the midpoint is still waiting: it is
+    // dropped and the real frame is shown at once (latest-frame policy).
+    {
+        FramePacer p;
+        p.OnPicture(0.0, T30);
+        p.PlanMidpoint(10.0);
+        require(p.PendingMid(), "mid pending");
+        const auto a = p.OnPicture(T30, T30);
+        require(a.midDropped && a.presentRealNow && p.DroppedMidpoints() == 1, "pending mid dropped, real flushed");
+        require(!p.PendingMid() && !p.PendingReal() && p.NextDueMs() < 0, "nothing pending after the flush");
+    }
+
+    // Next picture arrives while the real frame is pending: show it now.
+    {
+        FramePacer p;
+        p.OnPicture(0.0, T30);
+        p.MidPresented(p.PlanMidpoint(10.0));
         require(p.PendingReal(), "real pending");
-        auto r = p.OnFrame(60.0, 3, false);
-        require(r.flushPendingReal, "pending real flushed first");
-        require(!p.PendingReal(), "nothing pending after flush");
+        const auto a = p.OnPicture(T30, T30);
+        require(a.presentRealNow && !a.midDropped, "pending real flushed");
     }
 
-    // Dropped capture frame or scene cut: present real immediately, no midpoint.
+    // Minimum gap: even with near-zero inference, two presents never land
+    // closer than 3 ms.
     {
-        RifePacer p;
-        p.OnFrame(0.0, 1, false);
-        auto gap = p.OnFrame(66.6, 3, false);
-        require(gap.presentRealNow && !gap.interpolate, "gap does not interpolate across");
-        auto cut = p.OnFrame(100.0, 4, true);
-        require(cut.presentRealNow && !cut.interpolate, "scene cut passes through");
-        require(p.SkippedPairs() == 3, "first + gap + cut skipped");
+        PacerConfig c; c.mode = PacingMode::LowLatency;
+        FramePacer p(c);
+        p.OnPicture(0.0, T30);
+        p.OtherPresented(0.0);
+        const double due = p.PlanMidpoint(0.5);
+        require(due >= 3.0, "midpoint at least 3 ms after the previous present");
     }
 
-    // Low-latency mode: real frame right after the minimum gap.
+    // Early timer wake: nothing due yet, NextDueMs says when to re-arm.
     {
-        PacerConfig c; c.lowLatency = true; c.minGapMs = 4.0;
-        RifePacer p(c);
-        p.OnFrame(0.0, 1, false);
-        p.OnFrame(33.3, 2, false);
-        require(near(p.ScheduleReal(33.3, 43.3), 47.3), "low latency: mid + 4 ms");
+        FramePacer p;
+        p.OnPicture(0.0, T30);
+        const double due = p.PlanMidpoint(5.0);
+        require(p.DueAt(due - 2.0) == FramePacer::Due::None && near(p.NextDueMs(), due), "re-arm on early wake");
+        p.CancelPending();
+        require(p.NextDueMs() < 0, "cancel clears pending presents");
     }
+}
 
-    // Interval estimate follows a 29.97 fps source and ignores a long pause.
-    {
-        RifePacer p;
-        const double T = 1000.0 / 29.97;
-        for (int i = 0; i < 200; ++i) p.OnFrame(i * T, 1 + i, false);
-        require(near(p.IntervalMs(), T, 0.05), "interval converges to 33.37 ms");
-        p.OnFrame(199 * T + 500.0, 201, false);
-        require(near(p.IntervalMs(), T, 0.05), "pause ignored");
-    }
-
-    // 30-in-60 phase detection.
-    {
-        PhaseDetector d;
-        for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, (q % 2) ? 6.0 : 0.0); // odd frames new
-        require(d.NewContentParity() == 1, "odd parity carries content");
-        d.Reset();
-        for (std::uint64_t q = 1; q <= 4; ++q) d.Add(q, (q % 2) ? 0.0 : 6.0);
-        require(d.NewContentParity() == -1, "needs a few frames to lock");
-        for (std::uint64_t q = 5; q <= 20; ++q) d.Add(q, (q % 2) ? 0.0 : 6.0);
-        require(d.NewContentParity() == 0, "even parity carries content");
-        d.Reset();
-        for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, 5.0);
-        require(d.NewContentParity() == -1, "true 60 fps passes through");
-        d.Reset();
-        for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, 0.0);
-        require(d.NewContentParity() == -1, "static image passes through");
-        // Phase flips (game hitch): follows within a few frames.
-        d.Reset();
-        for (std::uint64_t q = 1; q <= 20; ++q) d.Add(q, (q % 2) ? 6.0 : 0.0);
-        for (std::uint64_t q = 21; q <= 32; ++q) d.Add(q, (q % 2) ? 0.0 : 6.0);
-        require(d.NewContentParity() == 0, "re-locks after a phase flip");
-    }
-
-    // Percentiles.
-    {
-        TimingStats s;
-        require(s.Percentile(0.5) == 0.0, "empty stats");
-        for (int i = 1; i <= 100; ++i) s.Add(i);
-        require(near(s.Percentile(0.5), 50.5), "p50");
-        require(near(s.Percentile(0.99), 99.01), "p99");
-        for (int i = 0; i < 1000; ++i) s.Add(7.0);
-        require(s.Count() == TimingStats::kCapacity && near(s.Percentile(0.95), 7.0), "ring wraps");
-    }
-
-    // Model sidecar written by tools/rife/export_onnx.py.
+static void SidecarTests() {
+    // Format 1: the first exporter (RIFE 4.26, one fixed size, t baked in).
     {
         const std::string good = R"({
   "model": "rife-v4.26", "timestep": 0.5, "scale": 1.0, "capture": [2560, 1440],
   "padded": [2560, 1472], "precision": "fp16", "inputs": ["img0", "img1"], "output": "mid" })";
         ModelInfo m;
-        require(ParseModelInfo(good, m).empty(), "good sidecar parses");
-        require(m.paddedH == 1472 && m.captureW == 2560 && m.precision == "fp16", "fields");
-        require(CheckModelFits(m, 2560, 1440, true, 1.0).empty(), "fits 1440p FP16 1.0");
-        require(CheckModelFits(m, 1920, 1080, true, 1.0).find("1920") != std::string::npos, "size mismatch explained");
-        require(!CheckModelFits(m, 2560, 1440, false, 1.0).empty(), "precision mismatch reported");
-        require(!CheckModelFits(m, 2560, 1440, true, 0.5).empty(), "scale mismatch reported");
+        require(ParseModelInfo(good, m).empty(), "format 1 parses");
+        require(m.format == 1 && !m.dynamic && m.paddedH == 1472 && m.captureW == 2560 && m.Half(), "format 1 fields");
+        require(m.padMultiple == 64 && m.timestepInput.empty() && m.displayName == "RIFE 4.26", "format 1 defaults");
+        require(CheckModelFits(m, 2560, 1440).empty(), "fits its own size");
+        require(CheckModelFits(m, 1920, 1080).find("1920") != std::string::npos, "size mismatch explained");
+        int pw = 0, ph = 0;
+        PaddedSize(m, 2560, 1440, pw, ph);
+        require(pw == 2560 && ph == 1472, "fixed padded size");
 
         std::string test = good;
         test.replace(test.find("rife-v4.26"), 10, "untrained-test-only");
         require(ParseModelInfo(test, m).find("random-weights") != std::string::npos, "test weights refused");
         std::string other = good;
         other.replace(other.find("rife-v4.26"), 10, "rife-v4.22");
-        require(!ParseModelInfo(other, m).empty(), "other RIFE version refused");
+        require(!ParseModelInfo(other, m).empty(), "format 1 is RIFE 4.26 only");
         std::string badPad = good;
         badPad.replace(badPad.find("1472"), 4, "1440");
         require(!ParseModelInfo(badPad, m).empty(), "unpadded size refused");
     }
 
+    // Format 2: any RIFE 4.x, dynamic size, timestep input. Extra keys from
+    // the models pack (nested arrays/objects, even a nested "model") are
+    // ignored.
+    {
+        const std::string v2 = R"({
+  "format": 2,
+  "kind": "framegen",
+  "source": {"model": "something-else", "url": "https://example.invalid/a,b}"},
+  "default_for": ["rtx20", "gtx16"],
+  "model": "rife-v4.25-lite",
+  "architecture": "4.25-lite",
+  "display_name": "RIFE 4.25 Lite",
+  "precision": "fp16",
+  "scale": 1.0,
+  "dynamic": true,
+  "pad_multiple": 128,
+  "timestep_input": "timestep",
+  "inputs": ["img0", "img1", "timestep"],
+  "output": "mid",
+  "license": "MIT \"Practical-RIFE\"",
+  "checkpoint_sha256": null
+})";
+        ModelInfo m;
+        require(ParseModelInfo(v2, m).empty(), "format 2 parses");
+        require(m.format == 2 && m.dynamic && m.model == "rife-v4.25-lite" && m.padMultiple == 128, "format 2 fields");
+        require(m.timestepInput == "timestep" && m.displayName == "RIFE 4.25 Lite" && m.Half(), "format 2 extras");
+        int pw = 0, ph = 0;
+        PaddedSize(m, 1920, 1080, pw, ph);
+        require(pw == 1920 && ph == 1152, "1080p pads to 1152 rows at 128");
+        PaddedSize(m, 2560, 1440, pw, ph);
+        require(pw == 2560 && ph == 1536, "1440p pads to 1536 rows at 128");
+        require(CheckModelFits(m, 1920, 1080).empty() && CheckModelFits(m, 3840, 2160).empty(), "any size fits");
+        require(!CheckModelFits(m, 32, 32).empty(), "tiny capture refused");
+        require(Describe(m) == "RIFE 4.25 Lite, FP16, flow 1.0", "description line");
+
+        auto with = [&](const std::string& from, const std::string& to) {
+            std::string s = v2;
+            s.replace(s.find(from), from.size(), to);
+            return s;
+        };
+        require(ParseModelInfo(with("\"display_name\": \"RIFE 4.25 Lite\",", ""), m).empty() &&
+                m.displayName == "RIFE 4.25 Lite", "display name derived from the id");
+        require(ParseModelInfo(with("rife-v4.25-lite", "rife-v4.26-heavy"), m).empty(), "4.26 heavy accepted");
+        require(ParseModelInfo(with("rife-v4.25-lite", "rife-v4.22"), m).empty(), "4.22 accepted");
+        require(!ParseModelInfo(with("rife-v4.25-lite", "nire-sr1"), m).empty(), "not RIFE refused");
+        require(!ParseModelInfo(with("rife-v4.25-lite", "rife-v5.0"), m).empty(), "RIFE 5 refused");
+        require(!ParseModelInfo(with("rife-v4.25-lite", "rife-v4."), m).empty(), "malformed id refused");
+        require(!ParseModelInfo(with("rife-v4.25-lite", "rife-v4.25-tiny"), m).empty(), "unknown suffix refused");
+        require(ParseModelInfo(with("\"format\": 2", "\"format\": 3"), m).find("Update DirectView") != std::string::npos,
+                "newer format asks for an update");
+        require(!ParseModelInfo(with("\"pad_multiple\": 128", "\"pad_multiple\": 100"), m).empty(), "odd pad refused");
+        require(!ParseModelInfo(with("\"timestep_input\": \"timestep\",", ""), m).empty(),
+                "no timestep input and no baked t = 0.5 refused");
+        require(ParseModelInfo(with("\"timestep_input\": \"timestep\",", "\"timestep\": 0.5,"), m).empty() &&
+                m.timestepInput.empty(), "baked t = 0.5 accepted");
+        require(!ParseModelInfo(with("\"scale\": 1.0", "\"scale\": 0.7"), m).empty(), "odd flow scale refused");
+        require(!ParseModelInfo(v2.substr(0, v2.size() / 2), m).empty(), "truncated JSON refused");
+        require(!ParseModelInfo("not json", m).empty(), "garbage refused");
+    }
+}
+
+int main() {
+    CadenceTests();
+    PhaseTests();
+    PacerTests();
+    SidecarTests();
     std::puts("RIFE pacing and model tests passed");
 }

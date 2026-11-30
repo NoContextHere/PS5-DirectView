@@ -1,4 +1,4 @@
-# RIFE v4.26 frame generation (DIRECTVIEW_ENABLE_RIFE=ON). Windows + NVIDIA.
+# RIFE 4.x frame generation (DIRECTVIEW_ENABLE_RIFE=ON). Windows + NVIDIA.
 #
 #   cmake -S . -B build -G "Visual Studio 17 2022" -A x64 ^
 #         -DDIRECTVIEW_ENABLE_RIFE=ON -DTENSORRT_ROOT=C:/SDK/TensorRT-11.x ^
@@ -16,6 +16,7 @@ add_library(dvrife STATIC
   ${DVRIFE_DIR}/RifeBackend.h ${DVRIFE_DIR}/RifeBackend.cpp
   ${DVRIFE_DIR}/RifeKernels.h ${DVRIFE_DIR}/RifeKernels.cu
   ${DVRIFE_DIR}/RifePacer.h ${DVRIFE_DIR}/RifeModelInfo.h
+  ${DVRIFE_DIR}/RifeDefaultModel.h ${DVRIFE_DIR}/RifeDefaultModel.cpp
 )
 target_include_directories(dvrife PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${DVRIFE_DIR})
 target_compile_options(dvrife PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /EHsc /utf-8 /permissive->)

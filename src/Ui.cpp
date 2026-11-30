@@ -53,6 +53,7 @@ constexpr wchar_t kIconPicture = 0xE8B9;
 constexpr wchar_t kIconDelete = 0xE74D;
 constexpr wchar_t kIconCheck = 0xE73E;
 constexpr wchar_t kIconDot = 0xE91F;
+constexpr wchar_t kIconHide = 0xED1A;
 
 D2D1_RECT_F Rect(float l, float t, float r, float b) { return D2D1::RectF(l, t, r, b); }
 UINT32 RpColor(const RpStatus& rp);
@@ -553,6 +554,10 @@ void Ui::DrawTopBar(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info) {
     IconButton(Rect(r - 40, 10, r, 50), kIconStats, s.hud,
                [this, &s] { s.hud = !s.hud; events_.push_back({UiCommand::OverlaysChanged}); },
                L"Performance overlay (H)");
+    r -= 46;
+    IconButton(Rect(r - 40, 10, r, 50), kIconHide, false,
+               [this, &s] { s.cleanView = true; events_.push_back({UiCommand::OverlaysChanged}); },
+               L"Hide overlay (F10)");
     r -= 54;
     // Live status pills, right to left: latency, FPS, active experimental stages.
     if (info.hasVideo) {
@@ -669,6 +674,8 @@ float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
 
     // Overlays.
     y = SectionTitle(y, L"OVERLAYS");
+    y = ToggleRow(y, L"Hide DirectView overlay", L"Only the game image: no bars, stats or crosshair (F10)",
+                  s.cleanView, Emit(UiCommand::OverlaysChanged));
     y = ToggleRow(y, L"Performance overlay", L"FPS, latency and dropped frames", s.hud,
                   Emit(UiCommand::OverlaysChanged));
     y = ToggleRow(y, L"Crosshair", L"Drawn at the centre of the game image", s.crosshair,
@@ -722,7 +729,7 @@ float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
 
     y = SectionTitle(y, L"SHORTCUTS");
     Text(L"F11  Fullscreen     Tab  Settings     M  Mute\n"
-         L"H  Performance overlay     C  Crosshair\n"
+         L"H  Performance overlay     C  Crosshair     F10  Hide overlay\n"
          L"S  Sharpening     R  Color range     F5  Refresh\n"
          L"F8  Capture mouse & keyboard     P  Controller\n"
          L"F6  FSR upscaling     F7  Interpolation     X  Experimental",
@@ -802,13 +809,24 @@ void Ui::Draw(ID2D1DeviceContext* context, const D2D1_RECT_F& video, Settings& s
     // while settings are open, nothing is playing, or the pointer is on them.
     const bool onBars = mouseY_ >= 0 && (mouseY_ < kTopBar || mouseY_ > size.height - kBottomBar);
     const ULONGLONG idle = GetTickCount64() - lastActivity_;
-    if (info.inputCaptured && !settingsOpen_)
+    // Clean view: the game image only. Settings (Tab) still open on top so
+    // the switch can be turned back off without the hotkey.
+    const bool clean = settings.cleanView && info.hasVideo && !settingsOpen_;
+    if (clean || (info.inputCaptured && !settingsOpen_))
         fade_ = 0.0f; // playing: nothing over the game except the capture hint
     else if (settingsOpen_ || !info.hasVideo || activeDrag_ || (onBars && idle < 30000) ||
         idle < kHideAfterMs)
         fade_ = 1.0f;
     else
         fade_ = std::max(0.0f, 1.0f - static_cast<float>(idle - kHideAfterMs) / 300.0f);
+
+    if (clean && !wasClean_) cleanTick_ = GetTickCount64();
+    wasClean_ = clean;
+    if (clean) {
+        DrawCleanViewHint(size); // fades out after a moment, then nothing at all
+        alpha_ = 1.0f;
+        return;
+    }
 
     if (info.hasVideo) DrawOverlays(video, settings, info);
     else DrawNoSignal(size, info);
@@ -1363,7 +1381,7 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
         info.nire.state != StageState::Off && info.nire.state != StageState::Error)
         y = Paragraph(y, L"Paused while NIRE is on: the built-in interpolator only works on the "
                          L"original capture image.", kWarn, 18);
-    y = StageCard(y, L"RIFE 4.26", info.rife);
+    y = StageCard(y, L"RIFE", info.rife);
     y = ToggleRow(y, L"RIFE frame generation", L"AI in-between frames on the GPU",
                   r.enabled, [this, &s] {
                       if (s.rife.enabled) s.frameGeneration = false;
@@ -1371,15 +1389,19 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
                       events_.push_back({UiCommand::ExperimentalChanged});
                   });
     if (info.rife.available) {
-        y = FileRow(y, L"Engine or model", r.enginePath, 1);
+        y = FileRow(y, L"Model (.onnx)", r.enginePath, 1);
+        if (r.enginePath.empty())
+            y = Paragraph(y, L"With no file chosen, the default model for this GPU is used when one is "
+                             L"installed. Precision and flow scale come from the file.", kFaint, 18);
         y = Segmented(y, L"Backend", {L"TensorRT", L"CUDA (ONNX)"}, r.backend, changed);
-        y = Segmented(y, L"Precision", {L"FP16", L"FP32"}, r.precision, changed);
-        flowChoice_ = r.flowScale < 0.75f ? 1 : 0;
-        y = Segmented(y, L"Flow scale", {L"1.0  Quality", L"0.5  Speed"}, flowChoice_,
-                      [this, &s] {
-                          s.rife.flowScale = flowChoice_ == 1 ? 0.5f : 1.0f;
-                          events_.push_back({UiCommand::ExperimentalChanged});
-                      });
+        y = Segmented(y, L"Pacing", {L"Smooth", L"Low latency"}, r.pacing, changed);
+        y = Paragraph(y, r.pacing == 0
+                             ? L"Every frame is shown for the same time. Real frames wait for RIFE as well."
+                             : L"Real frames are shown on time. With a slow GPU the AI frames flash by "
+                               L"briefly and motion looks less even.",
+                      kFaint, 18);
+        y = ToggleRow(y, L"Keep still HUD sharp", L"Uses the real image where nothing moves (HUD, subtitles)",
+                      r.protectStatic, changed);
         y = ToggleRow(y, L"Scene-change fallback", L"Show the real frame on cuts instead of morphing",
                       r.sceneChangeFallback, changed);
         y = ToggleRow(y, L"Show RIFE timings in overlay", L"", r.showTimings, changed);
@@ -1401,6 +1423,19 @@ void Ui::DrawCaptureToast(const D2D1_SIZE_F& size, const UiInfo& info) {
     const D2D1_RECT_F r = Rect(size.width / 2 - w / 2, 24, size.width / 2 + w / 2, 64);
     Fill(r, 0x000000, 0.78f, 20);
     Icon(kIconGamepad, Rect(r.left + 12, r.top, r.left + 40, r.bottom), RpColor(info.rp));
+    Text(text, Rect(r.left + 44, r.top, r.right - 12, r.bottom), bodyBold_.Get(), kText);
+    alpha_ = 1.0f;
+}
+
+void Ui::DrawCleanViewHint(const D2D1_SIZE_F& size) {
+    const ULONGLONG age = GetTickCount64() - cleanTick_;
+    if (age > 2500) return;
+    alpha_ = age < 2100 ? 1.0f : 1.0f - static_cast<float>(age - 2100) / 400.0f;
+    const std::wstring text = L"Overlay hidden   \x00B7   F10 to show, Tab for settings";
+    const float w = Measure(text, bodyBold_.Get()) + 56;
+    const D2D1_RECT_F r = Rect(size.width / 2 - w / 2, 24, size.width / 2 + w / 2, 64);
+    Fill(r, 0x000000, 0.78f, 20);
+    Icon(kIconHide, Rect(r.left + 12, r.top, r.left + 40, r.bottom), kSubtle);
     Text(text, Rect(r.left + 44, r.top, r.right - 12, r.bottom), bodyBold_.Get(), kText);
     alpha_ = 1.0f;
 }
