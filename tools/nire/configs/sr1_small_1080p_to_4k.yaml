@@ -1,0 +1,10 @@
+# NIRE-SR1 "small", 1920x1080 -> 3840x2160 (x2). For common 1080p USB capture cards.
+model:
+  preset: small
+  scale: "2"
+data:
+  root: dataset
+  game: gta6
+  lr_patch: 128
+train:
+  out: checkpoints/gta6_1080p

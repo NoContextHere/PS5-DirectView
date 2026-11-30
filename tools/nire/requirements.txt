@@ -1,0 +1,13 @@
+# NIRE training/export tools. Install PyTorch with CUDA from pytorch.org first
+# (pick the CUDA 12.x or 13.x build your driver supports; Turing / RTX 2070 Super is supported by both).
+torch>=2.5
+numpy>=1.26
+pillow>=10.0
+pyyaml>=6.0
+onnx>=1.16
+onnxscript>=0.1
+onnxruntime>=1.18      # numerical check after export (CPU is fine)
+# optional:
+# torchvision          # perceptual loss
+# tensorrt-cu13        # build_engine.py / validate_engine.py / benchmark.py --engine; match DirectView's TensorRT version
+pytest>=8

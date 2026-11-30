@@ -21,12 +21,12 @@ check_language(CUDA)
 if(NOT CMAKE_CUDA_COMPILER)
   message(FATAL_ERROR "DIRECTVIEW_ENABLE_NIRE/RIFE need the CUDA Toolkit (nvcc). Install it or turn the option off.")
 endif()
-enable_language(CUDA)
-find_package(CUDAToolkit REQUIRED)
-if(NOT CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "52")
-  # 75 = Turing (RTX 20xx). PTX for 75 also JIT-runs on newer GPUs.
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  # 75 = Turing (RTX 20xx). Override with e.g. -DCMAKE_CUDA_ARCHITECTURES="75;89" for newer GPUs.
   set(CMAKE_CUDA_ARCHITECTURES 75)
 endif()
+enable_language(CUDA)
+find_package(CUDAToolkit REQUIRED)
 
 set(TENSORRT_ROOT "$ENV{TENSORRT_ROOT}" CACHE PATH "TensorRT SDK root (contains include/ and lib/)")
 find_path(TENSORRT_INCLUDE_DIR NvInfer.h HINTS ${TENSORRT_ROOT} PATH_SUFFIXES include)
@@ -46,10 +46,10 @@ add_library(dvtrt STATIC
   ${DVTRT_DIR}/D3D11CudaInterop.h ${DVTRT_DIR}/D3D11CudaInterop.cpp
   ${DVTRT_DIR}/ImageKernels.h ${DVTRT_DIR}/ImageKernels.cu
 )
-target_compile_features(dvtrt PUBLIC cxx_std_20)
+target_compile_features(dvtrt PUBLIC cxx_std_20 PRIVATE cuda_std_17)
 target_compile_definitions(dvtrt PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 target_compile_options(dvtrt PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /EHsc /utf-8 /permissive->)
 target_include_directories(dvtrt PUBLIC ${DVTRT_DIR} ${TENSORRT_INCLUDE_DIR})
 # Static cudart keeps the app from needing cudart64_*.dll; nvinfer DLLs are still needed at runtime.
 target_link_libraries(dvtrt PUBLIC CUDA::cudart_static ${TENSORRT_NVINFER} ${TENSORRT_ONNXPARSER} d3d11 dxgi)
-set_target_properties(dvtrt PROPERTIES CUDA_SEPARABLE_COMPILATION OFF)
+set_target_properties(dvtrt PROPERTIES CUDA_SEPARABLE_COMPILATION OFF CUDA_RUNTIME_LIBRARY Static)

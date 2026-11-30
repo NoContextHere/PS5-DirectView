@@ -1,0 +1,27 @@
+name: NIRE tools
+
+on:
+  push:
+    branches: [main]
+    paths: ["tools/nire/**", ".github/workflows/nire-tools.yml"]
+  pull_request:
+    paths: ["tools/nire/**", ".github/workflows/nire-tools.yml"]
+  workflow_dispatch:
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: tools/nire
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install (CPU PyTorch)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install numpy pillow pyyaml onnx onnxscript onnxruntime pytest
+      - name: Tests (model, tiling, losses, degradation, QC, train -> export smoke test)
+        run: python -m pytest -q

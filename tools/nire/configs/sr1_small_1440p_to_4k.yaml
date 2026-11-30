@@ -1,0 +1,20 @@
+# NIRE-SR1 "small", 2560x1440 -> 3840x2160 (x1.5). Sized for an RTX 2070 Super (8 GB).
+model:
+  preset: small
+  scale: "1.5"
+data:
+  root: dataset
+  game: gta6            # one model per game
+  val_sessions: null    # list held-out sessions explicitly once you have several
+  lr_patch: 128
+  patches_per_frame: 8
+  workers: 6
+degrade:
+  jpeg_prob: 0.0        # 0 for uncompressed (YUY2/NV12) cards, ~0.5 for MJPEG cards
+train:
+  batch_frames: 4       # 32 patches of 128x128 -> 192x192 per step, well under 8 GB with AMP
+  accumulate: 1
+  lr: 5.0e-4
+  steps: 200000
+  amp: true
+  out: checkpoints/gta6
