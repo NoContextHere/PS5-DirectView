@@ -110,9 +110,9 @@ feature. To add an option: add the field to the settings struct (with a
 
 ## Constraints worth knowing
 
-- **Everything after step 4 is 8-bit SDR BGRA.** There is no HDR path today;
-  HDR from the capture card is whatever the card delivers after its own
-  tone-mapping. An HDR-aware stage needs a new float/10-bit texture path first.
+- **Everything after step 4 is 8-bit SDR BGRA, and that is deliberate.** HDR is
+  out of scope for this build (owner's decision, 2026-11-30) because it costs
+  latency and complexity. Stages must not add HDR paths or conversions.
 - **Capture resolution is set by the card**, not by the PS5 output. Common
   MS2109/MS2130 cards deliver at most 1080p60 (4K input is downscaled in the
   card). NIRE's 1440p input target needs a card that actually outputs 1440p.
