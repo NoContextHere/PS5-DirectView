@@ -209,7 +209,10 @@ public:
             s.state = StageState::Running;
             double med = 0, p95 = 0, p99 = 0;
             inferTimer_.Percentiles(med, p95, p99);
-            std::wstring d = L"Inference p50 " + Fmt(med) + L" / p99 " + Fmt(p99) + L" ms (GPU). ";
+            // Inference alone is only separable in full-frame mode; with tiles the stage time covers it.
+            std::wstring d = tiles_.size() == 1
+                ? L"Inference p50 " + Fmt(med) + L" / p99 " + Fmt(p99) + L" ms (GPU). "
+                : L"Tiled: stage time includes all tiles. ";
             if (settings_.temporal) d += L"NIRE-T1 is not built yet; running single-frame SR1. ";
             if (settings_.precision == 2) d += L"INT8 is not supported yet. ";
             else if ((settings_.precision == 0) != (precisionName_ == L"FP16"))
