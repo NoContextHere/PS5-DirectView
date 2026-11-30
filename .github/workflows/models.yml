@@ -6,20 +6,30 @@ name: Models
 #            footage, and cuts the fixed benchmark set;
 #   eval-sr  scores every upscaler on that set (3 shards in parallel);
 #   publish  puts weights, test set and results on the draft release
-#            "models-staging", so the rest of the work can run anywhere.
+#            "models-staging", so the rest of the work can run anywhere;
+#   trainset cuts the open-footage training set for the default NIRE models
+#            (make_trainset.py) and puts it on the same draft release.
+# Only a download helper: nothing in the app or its releases depends on it.
 # The build machines have full internet; the hosts these files live on are
-# not reachable from everywhere.
+# not reachable from everywhere. Run by hand (Actions > Models > Run workflow).
 on:
-  push:
+  push:  # temporary, while the defaults are made; removed before merging
     branches: ['claude/project-thread-khjdix']
-    paths: ['tools/models/**', '.github/workflows/models.yml']
+    paths: ['tools/models/make_trainset.py']
   workflow_dispatch:
+    inputs:
+      job:
+        description: 'benchmark (fetch + score upscalers) or trainset'
+        type: choice
+        options: [benchmark, trainset]
+        default: benchmark
 
 permissions:
   contents: write
 
 jobs:
   fetch:
+    if: inputs.job == 'benchmark'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -114,6 +124,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if ! gh release view models-staging >/dev/null 2>&1; then
+            gh release create models-staging --draft --target "$GITHUB_SHA" \
+              --title "models-staging (temporary, not a release)" \
+              --notes "Model candidates, open-licence benchmark footage and results for tools/models. Deleted once the defaults ship."
+          fi
+          gh release upload models-staging dist/* --clobber
+
+  trainset:
+    if: github.event_name == 'push' || inputs.job == 'trainset'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Tools
+        run: |
+          python -m pip install --quiet numpy pillow
+          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+      - name: Cut the training set (never the benchmark frames)
+        run: python tools/models/make_trainset.py --sources tools/models/sources.json --out work/trainset
+      - name: Publish to the draft release models-staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          (cd work/trainset && zip -q -0 -r ../../dist/trainset.zip dataset trainset.json)
+          cp work/trainset/trainset.json dist/
+          ls -la dist
           if ! gh release view models-staging >/dev/null 2>&1; then
             gh release create models-staging --draft --target "$GITHUB_SHA" \
               --title "models-staging (temporary, not a release)" \
