@@ -217,6 +217,11 @@ add_executable(ExperimentalTests EXCLUDE_FROM_ALL tests/ExperimentalTests.cpp)
 target_include_directories(ExperimentalTests PRIVATE src)
 target_compile_features(ExperimentalTests PRIVATE cxx_std_20)
 
+# RIFE scheduling and model-sidecar checks (portable, no GPU or SDKs needed).
+add_executable(RifePacingTests EXCLUDE_FROM_ALL tests/RifePacingTests.cpp)
+target_include_directories(RifePacingTests PRIVATE src)
+target_compile_features(RifePacingTests PRIVATE cxx_std_20)
+
 add_executable(FrameGenerationTests EXCLUDE_FROM_ALL tests/FrameGenerationTests.cpp)
 target_include_directories(FrameGenerationTests PRIVATE src)
 target_compile_features(FrameGenerationTests PRIVATE cxx_std_20)
