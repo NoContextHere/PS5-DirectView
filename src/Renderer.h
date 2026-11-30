@@ -74,6 +74,7 @@ private:
     void Convert(ID3D11ShaderResourceView* view0, ID3D11ShaderResourceView* view1);
     void Present();
     void GenerateMidpoint();
+    void UpdateDisplayRefresh(bool force);
     Microsoft::WRL::ComPtr<ID3D11Texture2D> previousRgb_, motionTexture_, midpointTexture_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousView_, motionView_, midpointView_;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> motionTarget_, midpointTarget_;
@@ -98,6 +99,8 @@ private:
     FrameFormat lastFormat_;
     bool vsync_ = false;
     bool allowTearing_ = false;
+    double displayHz_ = 0;            // refresh of the monitor showing the window, for frame generation
+    LONGLONG displayHzCheckedQpc_ = 0;
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;

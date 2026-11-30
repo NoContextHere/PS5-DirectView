@@ -163,6 +163,7 @@ Settings LoadSettings() {
     s.volume = static_cast<int>(std::min<DWORD>(LoadDword(L"Volume", 100), 100));
     s.muted = LoadDword(L"Muted", 0) != 0;
     s.hud = LoadDword(L"Hud", 0) != 0;
+    s.cleanView = LoadDword(L"CleanView", 0) != 0;
     s.crosshair = LoadDword(L"Crosshair", 0) != 0;
     s.crossStyle = static_cast<int>(std::min<DWORD>(LoadDword(L"CrossStyle", 0), 3));
     s.crossColor = static_cast<int>(std::min<DWORD>(LoadDword(L"CrossColor", 0), 5));
@@ -186,10 +187,10 @@ Settings LoadSettings() {
     s.nire.Clamp();
     s.rife.enginePath = ReadRegString(L"RifeEngine");
     s.rife.backend = static_cast<int>(LoadDword(L"RifeBackend", 0));
-    s.rife.precision = static_cast<int>(LoadDword(L"RifePrecision", 0));
     s.rife.multiplier = static_cast<int>(LoadDword(L"RifeMultiplier", 2));
-    s.rife.flowScale = static_cast<float>(LoadDword(L"RifeFlowScalePct", 100)) / 100.0f;
+    s.rife.pacing = static_cast<int>(LoadDword(L"RifePacing", 0));
     s.rife.sceneChangeFallback = LoadDword(L"RifeSceneFallback", 1) != 0;
+    s.rife.protectStatic = LoadDword(L"RifeProtectStatic", 1) != 0;
     s.rife.showTimings = LoadDword(L"RifeShowTimings", 1) != 0;
     s.rife.Clamp();
     return s;
@@ -204,6 +205,7 @@ void SaveSettings(const Settings& s) {
     SaveDword(L"Volume", s.volume);
     SaveDword(L"Muted", s.muted);
     SaveDword(L"Hud", s.hud);
+    SaveDword(L"CleanView", s.cleanView);
     SaveDword(L"Crosshair", s.crosshair);
     SaveDword(L"CrossStyle", s.crossStyle);
     SaveDword(L"CrossColor", s.crossColor);
@@ -224,10 +226,10 @@ void SaveSettings(const Settings& s) {
     SaveDword(L"NireShowTimings", s.nire.showTimings);
     WriteRegString(L"RifeEngine", s.rife.enginePath);
     SaveDword(L"RifeBackend", s.rife.backend);
-    SaveDword(L"RifePrecision", s.rife.precision);
     SaveDword(L"RifeMultiplier", s.rife.multiplier);
-    SaveDword(L"RifeFlowScalePct", static_cast<DWORD>(std::lround(s.rife.flowScale * 100.0f)));
+    SaveDword(L"RifePacing", s.rife.pacing);
     SaveDword(L"RifeSceneFallback", s.rife.sceneChangeFallback);
+    SaveDword(L"RifeProtectStatic", s.rife.protectStatic);
     SaveDword(L"RifeShowTimings", s.rife.showTimings);
 }
 
@@ -484,12 +486,12 @@ private:
         settings_.nire.Clamp();
         settings_.rife.Clamp();
         LOG_INFO("exp", "Experimental settings: NIRE %s (model \"%s\", output size %d, tiles mode %d size %d overlap %d, "
-                 "temporal %d) | RIFE %s (engine \"%s\", backend %d, precision %d, x%d, flow scale %.2f, scene fallback %d)",
+                 "temporal %d) | RIFE %s (model \"%s\", backend %d, x%d, pacing %d, scene fallback %d, protect still %d)",
                  settings_.nire.enabled ? "ON" : "off", dvlog::Utf8(settings_.nire.enginePath).c_str(),
                  settings_.nire.outputSize, settings_.nire.tileMode, settings_.nire.tileSize, settings_.nire.tileOverlap,
                  settings_.nire.temporal ? 1 : 0, settings_.rife.enabled ? "ON" : "off",
-                 dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.precision,
-                 settings_.rife.multiplier, settings_.rife.flowScale, settings_.rife.sceneChangeFallback ? 1 : 0);
+                 dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.multiplier,
+                 settings_.rife.pacing, settings_.rife.sceneChangeFallback ? 1 : 0, settings_.rife.protectStatic ? 1 : 0);
         SyncStage("nire", settings_.nire, nireStage_, nireError_,
                   [this](const NireSettings& s, std::wstring& error) {
                       return CreateNireStage(renderer_.Device(), s, error);
@@ -776,10 +778,10 @@ private:
 
     void LogSettings() {
         LOG_INFO("app", "Settings: sharpen %d, range %d, vsync %d, FSR %d, audio %d (output \"%s\", vol %d%s), "
-                 "HUD %d, always-on-top %d, input %s",
+                 "HUD %d, clean view %d, always-on-top %d, input %s",
                  settings_.sharpLevel, settings_.rangeMode, settings_.vsync ? 1 : 0, settings_.fsrUpscaling ? 1 : 0,
                  settings_.audioEnabled ? 1 : 0, dvlog::Utf8(settings_.audioOutput).c_str(), settings_.volume,
-                 settings_.muted ? ", muted" : "", settings_.hud ? 1 : 0, settings_.alwaysOnTop ? 1 : 0,
+                 settings_.muted ? ", muted" : "", settings_.hud ? 1 : 0, settings_.cleanView ? 1 : 0, settings_.alwaysOnTop ? 1 : 0,
                  settings_.input.enabled ? "enabled" : "off");
     }
 
@@ -969,6 +971,14 @@ private:
         if (changed) Redraw();
     }
 
+    void ToggleCleanView() {
+        ui_.Activity();
+        settings_.cleanView = !settings_.cleanView;
+        LOG_INFO("app", "Clean view (overlay hidden) %s", settings_.cleanView ? "ON" : "off");
+        settingsDirty_ = true;
+        Redraw();
+    }
+
     bool OnKey(WPARAM key, LPARAM lparam) {
         const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
         ui_.Activity();
@@ -1114,6 +1124,9 @@ private:
                 break;
             case WM_SYSKEYDOWN:
                 if (TryBind(KeyCode(wparam, lparam))) return 0;
+                // F10 arrives here (it is the menu key); eat it so the
+                // window menu doesn't take focus.
+                if (wparam == VK_F10 && !ui_.TextFocused()) { ToggleCleanView(); return 0; }
                 if (wparam == VK_RETURN && (lparam & (1LL << 29))) {
                     ToggleFullscreen(); return 0;
                 }

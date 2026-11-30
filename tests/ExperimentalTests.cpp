@@ -33,11 +33,11 @@ int main() {
     Check(!NireSettings{}.enabled, "NIRE starts off");
 
     RifeSettings r;
-    r.backend = 7; r.precision = 3; r.multiplier = 1; r.flowScale = 0.6f;
+    r.backend = 7; r.multiplier = 1; r.pacing = 5;
     r.Clamp();
-    Check(r.backend == 1 && r.precision == 1 && r.multiplier == 2, "RIFE enums clamp");
-    Check(r.flowScale == 0.5f, "RIFE flow scale snaps to 0.5 / 1.0");
+    Check(r.backend == 1 && r.multiplier == 2 && r.pacing == 1, "RIFE enums clamp");
     Check(!RifeSettings{}.enabled, "RIFE starts off");
+    Check(RifeSettings{}.pacing == 0 && RifeSettings{}.protectStatic, "RIFE defaults: smooth pacing, still-pixel protection on");
 
     std::printf(failures ? "%d failure(s)\n" : "All experimental tests passed\n", failures);
     return failures ? 1 : 0;

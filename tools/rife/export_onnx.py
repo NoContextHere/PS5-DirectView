@@ -1,24 +1,29 @@
-"""Export RIFE v4.26 (t = 0.5 midpoint) to ONNX for DirectView's RIFE engine.
+"""Export a RIFE 4.x model to ONNX for DirectView's RIFE frame generation.
 
-Usage (on the PC that will run DirectView, or any PC with Python):
+Usage (any PC with Python 3.10+; no GPU needed):
 
-    python download_weights.py                 # fetches flownet_v4.26.pkl
-    python export_onnx.py --checkpoint models/flownet_v4.26.pkl \
-        --width 2560 --height 1440 --scale 1.0 --output models/rife_v4.26_2560x1440_s1.0.onnx
+    python download_weights.py --model 4.26
+    python export_onnx.py --model 4.26 --checkpoint models/flownet_v4.26.pkl \
+        --precision fp16 --scale 1.0 --output models/rife_v4.26_s1.0_fp16.onnx
 
-The ONNX graph has fixed shapes: inputs img0, img1 [1,3,Hp,Wp] float32 RGB
-(or float16) in [0,1], output "mid" [1,3,Hp,Wp] of the same type. Hp/Wp are the capture size rounded up
-to the padding multiple RIFE needs (64 at scale 1.0, 128 at 0.5). DirectView
-pads on the GPU by edge replication and crops the result.
+--model: 4.22, 4.22-lite, 4.25, 4.25-lite, 4.25-heavy, 4.26, 4.26-heavy
+(vs-rife spellings such as 4.25.lite are accepted too).
 
+One file works at any capture size: height and width are dynamic in the
+graph. DirectView pads the capture on the GPU (edge replication) to a
+multiple of the model's pad multiple (recorded in the sidecar) and builds a
+TensorRT engine for that exact size on the user's own GPU the first time it
+sees it, then caches it.
+
+Graph: inputs img0, img1 [1,3,H,W] RGB in [0,1] and timestep [1,1,1,1]
+(the position between the frames, 0.5 for 2x), output "mid" [1,3,H,W]. All
+in FP16 with --precision fp16 (default) or FP32 with --precision fp32.
 TensorRT 11 builds strongly typed networks, so the engine precision is the
-ONNX precision: --precision fp16 (default) gives FP16 inputs, weights and
-convolutions, with the warp (GridSample) kept in FP32 through explicit casts.
---precision fp32 is the reference / fallback. DirectView builds the TensorRT
-engine from the ONNX on the user's own GPU (engines are tied to the GPU
-architecture and TensorRT version, so they are never shipped prebuilt).
-A JSON sidecar records what was exported so DirectView can refuse a file
-that does not match the capture size or is not RIFE v4.26.
+ONNX precision; the warp (GridSample) is always FP32 inside the graph.
+
+A "<output>.json" sidecar records what was exported. DirectView refuses a
+file without one, a file exported with --random-weights, or a model it does
+not know, and says why.
 """
 
 import argparse
@@ -30,14 +35,11 @@ import sys
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ifnet_v4_26 import RifeMidpoint, load_ifnet, IFNet, pad_multiple  # noqa: E402
+from ifnet import (ARCHS, IFNet, RifeInterpolator, canonical_version, load_ifnet,  # noqa: E402
+                   model_id, pad_multiple)
 
-MODEL_ID = "rife-v4.26"
-OPSET = 17  # GridSample needs >= 16; TensorRT 10 parses opset 17 graphs.
-
-
-def padded(n: int, m: int) -> int:
-    return (n + m - 1) // m * m
+SIDECAR_FORMAT = 2
+OPSET = 17  # GridSample needs >= 16; TensorRT 10/11 parse opset 17 graphs.
 
 
 def sha256(path: str) -> str:
@@ -48,27 +50,50 @@ def sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def build(checkpoint, width, height, scale, random_weights=False, fp16=False):
+def build(version, checkpoint, scale, random_weights=False, fp16=False, timestep_input=True):
+    """Returns the export module (eval mode) for this version/scale/precision."""
+    version = canonical_version(version)
     if random_weights:
         torch.manual_seed(0)
-        net = IFNet(scale=scale).eval()  # tests only: never used for real output
+        net = IFNet(version, scale=scale).eval()  # tests only: never used for real output
     else:
-        net = load_ifnet(checkpoint, scale=scale)
-    m = pad_multiple(scale)
-    pw, ph = padded(width, m), padded(height, m)
-    model = RifeMidpoint(net, ph, pw).eval()
+        net = load_ifnet(checkpoint, version, scale=scale)
+    model = RifeInterpolator(net, timestep_input=timestep_input).eval()
     if fp16:
-        model.net.half()  # ramps / flow_div buffers stay FP32 for the warp
-    return model, pw, ph
+        model.half()  # the warp casts to FP32 internally (see ifnet._warp)
+    return model
+
+
+def sidecar(version, scale, precision, random_weights, checkpoint, output):
+    version = canonical_version(version)
+    fp16 = precision == "fp16"
+    return {
+        "format": SIDECAR_FORMAT,
+        "model": model_id(version) if not random_weights else "untrained-test-only",
+        "architecture": version,
+        "display_name": ARCHS[version]["name"],
+        "precision": precision,
+        "scale": scale,
+        "dynamic": True,
+        "pad_multiple": pad_multiple(version, scale),
+        "timestep_input": "timestep",
+        "inputs": ["img0", "img1", "timestep"],
+        "output": "mid",
+        "layout": f"NCHW RGB {'float16' if fp16 else 'float32'} [0,1]",
+        "opset": OPSET,
+        "checkpoint_sha256": sha256(checkpoint) if checkpoint else None,
+        "onnx_sha256": sha256(output),
+        "torch": torch.__version__,
+    }
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--checkpoint", help="flownet_v4.26.pkl")
-    p.add_argument("--width", type=int, default=2560, help="capture width (default 2560)")
-    p.add_argument("--height", type=int, default=1440, help="capture height (default 1440)")
+    p.add_argument("--model", default="4.26", help=f"RIFE version: {', '.join(ARCHS)} (default 4.26)")
+    p.add_argument("--checkpoint", help="flownet_v<version>.pkl (download_weights.py)")
     p.add_argument("--scale", type=float, default=1.0, choices=[1.0, 0.5],
-                   help="RIFE flow scale; 0.5 is faster and recommended by upstream for 4K")
+                   help="RIFE flow scale baked into the file: 1.0 quality, 0.5 faster (upstream "
+                        "recommends 0.5 for 4K)")
     p.add_argument("--precision", choices=["fp16", "fp32"], default="fp16",
                    help="TensorRT 11 engines take their precision from the ONNX file. fp16 "
                         "(default) is the fast path; the warp stays FP32 either way.")
@@ -77,38 +102,35 @@ def main(argv=None):
                    help="TESTING ONLY: export untrained weights to check the toolchain. "
                         "DirectView refuses these files.")
     a = p.parse_args(argv)
+    try:
+        version = canonical_version(a.model)
+    except ValueError as e:
+        p.error(str(e))
     if not a.random_weights and not a.checkpoint:
         p.error("--checkpoint is required (run download_weights.py first)")
 
     fp16 = a.precision == "fp16"
-    model, pw, ph = build(a.checkpoint, a.width, a.height, a.scale, a.random_weights, fp16)
+    model = build(version, a.checkpoint, a.scale, a.random_weights, fp16)
     os.makedirs(os.path.dirname(os.path.abspath(a.output)), exist_ok=True)
     dt = torch.float16 if fp16 else torch.float32
-    x0 = torch.rand(1, 3, ph, pw).to(dt)
-    x1 = torch.rand(1, 3, ph, pw).to(dt)
+    # Trace at a small non-square size; H and W are dynamic in the result.
+    m = pad_multiple(version, a.scale)
+    h, w = 2 * m, 3 * m
+    x0 = torch.rand(1, 3, h, w).to(dt)
+    x1 = torch.rand(1, 3, h, w).to(dt)
+    t = torch.full((1, 1, 1, 1), 0.5).to(dt)
+    dynamic = {"img0": {2: "height", 3: "width"}, "img1": {2: "height", 3: "width"},
+               "mid": {2: "height", 3: "width"}}
     with torch.no_grad():
-        torch.onnx.export(model, (x0, x1), a.output, input_names=["img0", "img1"],
-                          output_names=["mid"], opset_version=OPSET, do_constant_folding=False,
-                          dynamo=False)
+        torch.onnx.export(model, (x0, x1, t), a.output, input_names=["img0", "img1", "timestep"],
+                          output_names=["mid"], dynamic_axes=dynamic, opset_version=OPSET,
+                          do_constant_folding=True, dynamo=False)
 
-    meta = {
-        "model": MODEL_ID if not a.random_weights else "untrained-test-only",
-        "timestep": 0.5,
-        "scale": a.scale,
-        "capture": [a.width, a.height],
-        "padded": [pw, ph],
-        "precision": a.precision,
-        "layout": f"NCHW RGB {'float16' if fp16 else 'float32'} [0,1]",
-        "inputs": ["img0", "img1"],
-        "output": "mid",
-        "opset": OPSET,
-        "checkpoint_sha256": sha256(a.checkpoint) if a.checkpoint else None,
-        "onnx_sha256": sha256(a.output),
-        "torch": torch.__version__,
-    }
+    meta = sidecar(version, a.scale, a.precision, a.random_weights, a.checkpoint, a.output)
     with open(a.output + ".json", "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
-    print(f"Wrote {a.output} ({pw}x{ph}, scale {a.scale}) and {a.output}.json")
+    print(f"Wrote {a.output} ({meta['display_name']}, {a.precision}, flow scale {a.scale}, any size that is "
+          f"a multiple of {meta['pad_multiple']} after padding) and {a.output}.json")
 
 
 if __name__ == "__main__":

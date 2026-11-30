@@ -119,6 +119,9 @@ public:
     // capture event. When it fires the app calls OnPacingTimer().
     virtual HANDLE PacingTimer() const { return nullptr; }
     virtual void OnPacingTimer(ID3D11DeviceContext*, const StagePresentFn&) {}
+    // Refresh rate of the monitor showing the window (0 = unknown). Decides
+    // which output rates can be shown (e.g. 60 -> 120 needs a 120 Hz display).
+    virtual void SetDisplayRefreshHz(double) {}
     virtual void Reset() {}
     virtual StageStatus Status() const = 0;
 };
