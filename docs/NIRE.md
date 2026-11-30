@@ -27,7 +27,7 @@ RTX 2070 Super, and the full workflow from captures to a running engine.
 | RTX 2070 Super benchmark numbers | **Not measured yet.** Needs your PC. |
 | NIRE-T1 (temporal) | Not built. Design notes below. |
 | INT8 | Not built. Notes below. |
-| HDR | Not supported. DirectView has no HDR path yet (everything after capture is 8-bit SDR). |
+| HDR | Out of scope by decision: NIRE stays 8-bit SDR end to end, which keeps the path short. Dataset QC rejects HDR frames so they never reach training. |
 
 What was tested in this change: 29 Python tests (model shapes, untrained
 model is exactly bilinear, tiled output equals full-frame output in float64,
@@ -281,7 +281,4 @@ does have INT8 tensor cores, but for models this small the gain over FP16 is
 not guaranteed and quantization can band smooth gradients. Benchmark FP16
 first; try INT8 only if FP16 misses the budget.
 
-**HDR.** DirectView's frame path is 8-bit SDR BGRA after capture. HDR support
-needs a 10-bit/float capture and render path first; then NIRE would need
-models trained in the same transfer function (PQ or linear). Until then,
-capture and train with HDR off.
+**HDR.** Dropped by decision. NIRE is 8-bit SDR end to end (BGRA8 in, BGRA8 out) with no tone-mapping or colour-space conversion in the frame path. Capture and train with HDR off on the PS5.
