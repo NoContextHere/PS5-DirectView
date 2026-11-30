@@ -1,5 +1,8 @@
 #include "Audio.h"
 #include "Capture.h"
+#include "CrashHandler.h"
+#include "Diagnostics.h"
+#include "Log.h"
 #include "InputManager.h"
 #include "RemotePlayClient.h"
 #include "Renderer.h"
@@ -43,6 +46,43 @@ std::wstring NarrowToWide(const std::string& text) {
     MultiByteToWideChar(CP_UTF8, 0, text.c_str(),
                         static_cast<int>(text.size()), output.data(), count);
     return output;
+}
+
+const char* StageStateName(StageState state) {
+    switch (state) {
+        case StageState::Unavailable: return "unavailable";
+        case StageState::Off: return "off";
+        case StageState::Loading: return "loading";
+        case StageState::Running: return "running";
+        case StageState::Fallback: return "fallback (passing frames through)";
+        case StageState::Error: return "ERROR";
+    }
+    return "?";
+}
+
+// What the 1 Hz timer last logged for a stage, so only changes are logged.
+struct StageLogState {
+    bool seen = false;
+    StageState state = StageState::Unavailable;
+    std::wstring detail, engineState, backend;
+};
+
+void LogStageChange(const char* tag, const StageStatus& st, StageLogState& last) {
+    if (last.seen && st.state == last.state && st.detail == last.detail &&
+        st.engineState == last.engineState && st.backend == last.backend) return;
+    const dvlog::Level level = st.state == StageState::Error ? dvlog::Level::Error
+                             : st.state == StageState::Fallback ? dvlog::Level::Warn
+                             : dvlog::Level::Info;
+    DV_LOG(level, tag, "State: %s | %s%s%s%s%s", StageStateName(st.state), dvlog::Utf8(st.detail).c_str(),
+           st.backend.empty() ? "" : " | backend: ", dvlog::Utf8(st.backend).c_str(),
+           st.engineState.empty() ? "" : " | engine: ", dvlog::Utf8(st.engineState).c_str());
+    if (st.inWidth && (st.state == StageState::Running || st.state == StageState::Fallback))
+        LOG_INFO(tag, "Resolution %ux%u -> %ux%u", st.inWidth, st.inHeight, st.outWidth, st.outHeight);
+    last.seen = true;
+    last.state = st.state;
+    last.detail = st.detail;
+    last.engineState = st.engineState;
+    last.backend = st.backend;
 }
 
 std::wstring Lower(std::wstring text) {
@@ -253,6 +293,9 @@ public:
         DwmSetWindowAttribute(hwnd_, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
 
         renderer_.Initialize(hwnd_);
+        dvdiag::LogEnvironment(renderer_.Device());
+        gpuMemory_.Init(renderer_.Device());
+        LogSettings();
         capture_.SetDeviceManager(renderer_.DeviceManager());
         ui_.Initialize(renderer_.D2D());
         renderer_.SetOverlay([this](ID2D1DeviceContext* ctx, const D2D1_RECT_F& video) {
@@ -290,9 +333,11 @@ public:
         else RefreshDevices();
         renderer_.Redraw();
 
+        LOG_INFO("app", "Startup complete, entering the frame loop. F9 opens the log folder, Ctrl+F9 toggles verbose logging.");
         MSG message{};
         bool quit = false;
         while (!quit) {
+            dvcrash::Heartbeat();
             // Experimental frame generation may ask for timed presents; its
             // waitable timer joins the capture event. Null = classic loop.
             const HANDLE pacing = renderer_.PacingTimer();
@@ -311,6 +356,7 @@ public:
                     DispatchMessageW(&message);
                 }
             } else {
+                LOG_ERROR("app", "MsgWaitForMultipleObjectsEx returned %lu (GetLastError %lu)", wait, GetLastError());
                 throw std::runtime_error("Window message wait failed.");
             }
         }
@@ -331,6 +377,13 @@ private:
         lastFrameTick_ = 0;
         devices_ = EnumerateVideoDevices();
         selectedDevice_ = -1;
+        if (devices_.size() != lastDeviceCount_) {
+            LOG_INFO("capture", "Video devices found: %zu", devices_.size());
+            for (const auto& d : devices_)
+                LOG_INFO("capture", "  \"%s\" score %d  %s", dvlog::Utf8(d.name).c_str(), CaptureDeviceScore(d),
+                         dvlog::Utf8(d.symbolicLink).c_str());
+            lastDeviceCount_ = devices_.size();
+        }
         if (devices_.empty()) {
             audio_.Stop();
             Redraw();
@@ -357,6 +410,11 @@ private:
     }
 
     void ResetStats() {
+        firstFrameLogged_ = false;
+        lastReceiveTime_ = 0;
+        intervalMaxGapMs_ = intervalMaxAppMs_ = 0.0;
+        intervalLateFrames_ = 0;
+        statsDroppedBase_ = 0;
         lastFrameTick_ = 0;
         fpsLastTick_ = GetTickCount64();
         fpsLastCount_ = 0;
@@ -376,6 +434,8 @@ private:
         const std::wstring& link = devices_[static_cast<size_t>(index)].symbolicLink;
         // Explicit picks become the new default for next launch.
         if (remember) WriteRegString(L"LastDevice", link);
+        LOG_INFO("capture", "Opening \"%s\"%s", dvlog::Utf8(devices_[static_cast<size_t>(index)].name).c_str(),
+                 remember ? " (picked by user)" : " (auto-selected)");
         capture_.Start(link);
         // Card HDMI audio follows the selected video device.
         if (settings_.audioEnabled) audio_.Start(link);
@@ -390,6 +450,7 @@ private:
         ResetStats();
         testFile_ = path;
         audio_.Stop();
+        LOG_INFO("capture", "Opening test video %s", dvlog::Utf8(path).c_str());
         capture_.Start(L"FILE:" + testFile_);
         Redraw();
     }
@@ -397,6 +458,9 @@ private:
     // ------------------------------------------------------------ settings
 
     void ApplyPicture() {
+        LOG_VERBOSE("app", "Picture: sharpen %d, range %d, vsync %d, FSR %d, 30-in-60 %d",
+                    settings_.sharpLevel, settings_.rangeMode, settings_.vsync ? 1 : 0,
+                    settings_.fsrUpscaling ? 1 : 0, settings_.frameGeneration ? 1 : 0);
         renderer_.SetFsrUpscaling(settings_.fsrUpscaling);
         renderer_.SetFrameGeneration(settings_.frameGeneration && !settings_.rife.enabled);
         renderer_.SetSharpness(kSharpLevels[settings_.sharpLevel]);
@@ -410,14 +474,24 @@ private:
     void ApplyExperimental() {
         settings_.nire.Clamp();
         settings_.rife.Clamp();
+        LOG_INFO("exp", "Experimental settings: NIRE %s (engine \"%s\", precision %d, tiles mode %d size %d overlap %d, "
+                 "temporal %d) | RIFE %s (engine \"%s\", backend %d, precision %d, x%d, flow scale %.2f, scene fallback %d)",
+                 settings_.nire.enabled ? "ON" : "off", dvlog::Utf8(settings_.nire.enginePath).c_str(),
+                 settings_.nire.precision, settings_.nire.tileMode, settings_.nire.tileSize, settings_.nire.tileOverlap,
+                 settings_.nire.temporal ? 1 : 0, settings_.rife.enabled ? "ON" : "off",
+                 dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.precision,
+                 settings_.rife.multiplier, settings_.rife.flowScale, settings_.rife.sceneChangeFallback ? 1 : 0);
         if (!settings_.nire.enabled) {
             if (nireStage_) { renderer_.SetUpscaleStage(nullptr); nireStage_ = nullptr; }
         } else if (!nireStage_ || !nireStage_->Configure(settings_.nire)) {
             renderer_.SetUpscaleStage(nullptr);
             nireStage_ = nullptr;
             std::wstring error;
+            const ULONGLONG started = GetTickCount64();
             auto stage = CreateNireStage(renderer_.Device(), settings_.nire, error);
             nireError_ = error;
+            if (stage) LOG_INFO("nire", "Stage created in %llu ms", GetTickCount64() - started);
+            else LOG_ERROR("nire", "Could not start: %s", dvlog::Utf8(error).c_str());
             if (stage) {
                 nireStage_ = stage.get();
                 renderer_.SetUpscaleStage(std::move(stage));
@@ -431,8 +505,11 @@ private:
             renderer_.SetFrameGenStage(nullptr);
             rifeStage_ = nullptr;
             std::wstring error;
+            const ULONGLONG started = GetTickCount64();
             auto stage = CreateRifeStage(renderer_.Device(), settings_.rife, error);
             rifeError_ = error;
+            if (stage) LOG_INFO("rife", "Stage created in %llu ms", GetTickCount64() - started);
+            else LOG_ERROR("rife", "Could not start: %s", dvlog::Utf8(error).c_str());
             if (stage) {
                 rifeStage_ = stage.get();
                 renderer_.SetFrameGenStage(std::move(stage));
@@ -474,6 +551,7 @@ private:
 
     void HandleUiEvents() {
         for (const UiEvent& e : ui_.TakeEvents()) {
+            LOG_VERBOSE("ui", "Command %d (index %d)", static_cast<int>(e.command), e.index);
             switch (e.command) {
                 case UiCommand::SelectDevice: ChooseDevice(e.index); break;
                 case UiCommand::RefreshDevices: RefreshDevices(); break;
@@ -605,6 +683,28 @@ private:
                 const double usbMs = static_cast<double>(frame_.receiveTime - frame_.sampleTime) / 10'000.0;
                 if (usbMs >= 0.0 && usbMs < 500.0) { latencySumMs_ += usbMs; ++latencySamples_; }
             }
+            // Per-interval worst cases for the periodic stats line: app time,
+            // gap between frames arriving, and frames arriving late (> 1.5x
+            // the nominal frame time).
+            if (frame_.receiveTime > 0) {
+                const double appMs = static_cast<double>(presented - frame_.receiveTime) / 10'000.0;
+                if (appMs > intervalMaxAppMs_) intervalMaxAppMs_ = appMs;
+                if (lastReceiveTime_ > 0) {
+                    const double gapMs = static_cast<double>(frame_.receiveTime - lastReceiveTime_) / 10'000.0;
+                    if (gapMs > intervalMaxGapMs_) intervalMaxGapMs_ = gapMs;
+                    const double nominal = frame_.format.fps > 1.0 ? 1000.0 / frame_.format.fps : 0.0;
+                    if (nominal > 0.0 && gapMs > nominal * 1.5) ++intervalLateFrames_;
+                    if (gapMs > 250.0) LOG_WARN("capture", "Video stalled for %.0f ms before frame %llu", gapMs,
+                                                static_cast<unsigned long long>(frame_.sequence));
+                }
+                lastReceiveTime_ = frame_.receiveTime;
+            }
+            if (!firstFrameLogged_) {
+                firstFrameLogged_ = true;
+                LOG_INFO("video", "First frame on screen: %ux%u @ %.3f fps nominal, sequence %llu",
+                         frame_.format.width, frame_.format.height, frame_.format.fps,
+                         static_cast<unsigned long long>(frame_.sequence));
+            }
             // Frames the capture thread replaced before the UI drew them.
             if (lastSequence_ && frame_.sequence > lastSequence_ + 1)
                 droppedFrames_ += frame_.sequence - lastSequence_ - 1;
@@ -654,8 +754,104 @@ private:
         if (nireStage_) displayTitle += L" | NIRE";
         if (rifeStage_) displayTitle += L" | RIFE";
         SetWindowTextW(hwnd_, displayTitle.c_str());
+        LogTick();
         TryReconnect();
         Redraw();
+    }
+
+    // ------------------------------------------------------------ diagnostics
+
+    void LogSettings() {
+        LOG_INFO("app", "Settings: sharpen %d, range %d, vsync %d, FSR %d, audio %d (output \"%s\", vol %d%s), "
+                 "HUD %d, always-on-top %d, input %s",
+                 settings_.sharpLevel, settings_.rangeMode, settings_.vsync ? 1 : 0, settings_.fsrUpscaling ? 1 : 0,
+                 settings_.audioEnabled ? 1 : 0, dvlog::Utf8(settings_.audioOutput).c_str(), settings_.volume,
+                 settings_.muted ? ", muted" : "", settings_.hud ? 1 : 0, settings_.alwaysOnTop ? 1 : 0,
+                 settings_.input.enabled ? "enabled" : "off");
+    }
+
+    // Once a second: log anything that changed. Every 5 s (every second with
+    // verbose logging) while video flows: one stats line.
+    void LogTick() {
+        const std::wstring status = capture_.Status();
+        if (status != lastCaptureStatus_) {
+            LOG_INFO("capture", "Status: %s", dvlog::Utf8(status).c_str());
+            lastCaptureStatus_ = status;
+        }
+        const std::wstring signal = capture_.Signal();
+        if (signal != lastSignal_) {
+            LOG_INFO("capture", "Signal: %s", signal.empty() ? "(none)" : dvlog::Utf8(signal).c_str());
+            lastSignal_ = signal;
+        }
+        const auto audio = audio_.Status();
+        if (audio != lastAudioStatus_) {
+            LOG_INFO("audio", "Status: %s", dvlog::Utf8(audio).c_str());
+            lastAudioStatus_ = audio;
+        }
+        if (!rpLogged_ || rpStatus_.state != lastRpState_ || rpStatus_.message != lastRpMessage_) {
+            const bool err = rpStatus_.error;
+            DV_LOG(err ? dvlog::Level::Warn : dvlog::Level::Info, "ps5", "Remote Play: %s%s%s",
+                   dvlog::Utf8(RpStateName(rpStatus_.state)).c_str(), rpStatus_.message.empty() ? "" : " | ",
+                   dvlog::Utf8(rpStatus_.message).c_str());
+            rpLogged_ = true;
+            lastRpState_ = rpStatus_.state;
+            lastRpMessage_ = rpStatus_.message;
+        }
+        const StageStatus nire = nireStage_ ? nireStage_->Status() : IdleStatus(NireBackendAvailable(), nireError_);
+        const StageStatus rife = rifeStage_ ? rifeStage_->Status() : IdleStatus(RifeBackendAvailable(), rifeError_);
+        LogStageChange("nire", nire, nireLog_);
+        LogStageChange("rife", rife, rifeLog_);
+
+        double vramUsed = 0, vramBudget = 0;
+        const bool haveVram = gpuMemory_.Query(vramUsed, vramBudget);
+        const ULONGLONG now = GetTickCount64();
+        if (haveVram && vramBudget > 0 && vramUsed > vramBudget * 0.9 && now - lastVramWarnTick_ > 60000) {
+            lastVramWarnTick_ = now;
+            LOG_WARN("gpu", "VRAM use %.0f MB is over 90%% of the %.0f MB budget Windows gives DirectView; "
+                     "expect stutter or engine allocation failures", vramUsed, vramBudget);
+        }
+
+        const unsigned every = dvlog::Verbose() ? 1u : 5u;
+        if (++statsTick_ % every != 0) return;
+        const D3DRenderer::Timings t = renderer_.TakeTimings();
+        if (!VideoFlowing() && !t.frames) return;
+        const double n = t.frames ? static_cast<double>(t.frames) : 1.0;
+        const double np = t.presents ? static_cast<double>(t.presents) : 1.0;
+        const std::uint64_t droppedNow = droppedFrames_ - statsDroppedBase_;
+        statsDroppedBase_ = droppedFrames_;
+        char nireText[160] = "", rifeText[160] = "";
+        if (nireStage_)
+            std::snprintf(nireText, sizeof(nireText), " | NIRE %s %.2f/%.2f/%.2f ms proc %llu drop %llu %.0f MB",
+                          StageStateName(nire.state), nire.medianMs, nire.p95Ms, nire.p99Ms,
+                          static_cast<unsigned long long>(nire.processed),
+                          static_cast<unsigned long long>(nire.dropped), nire.vramMB);
+        if (rifeStage_)
+            std::snprintf(rifeText, sizeof(rifeText), " | RIFE %s %.2f/%.2f/%.2f ms proc %llu drop %llu %.0f MB",
+                          StageStateName(rife.state), rife.medianMs, rife.p95Ms, rife.p99Ms,
+                          static_cast<unsigned long long>(rife.processed),
+                          static_cast<unsigned long long>(rife.dropped), rife.vramMB);
+        LOG_INFO("stats", "in %.1f fps %ux%u | usb %.1f ms app %.2f ms (max %.1f) | gap max %.1f ms, late %u | "
+                 "dropped +%llu (%llu total) | render avg: convert %.2f upscale %.2f fg %.2f present %.2f "
+                 "(max %.1f) total %.2f (max %.1f) ms, %llu frames %llu presents, %s | VRAM %.0f/%.0f MB | RAM %.0f MB%s%s",
+                 measuredInputFps_, frameWidth_, frameHeight_, pipelineLatencyMs_, appLatencyMs_, intervalMaxAppMs_,
+                 intervalMaxGapMs_, intervalLateFrames_,
+                 static_cast<unsigned long long>(droppedNow), static_cast<unsigned long long>(droppedFrames_),
+                 t.convertMs / n, t.upscaleMs / n, t.frameGenMs / n, t.presentMs / np, t.maxPresentMs,
+                 t.totalMs / n, t.maxTotalMs, static_cast<unsigned long long>(t.frames),
+                 static_cast<unsigned long long>(t.presents),
+                 t.gpuCopies >= t.uploads ? "GPU frames" : "CPU uploads",
+                 vramUsed, vramBudget, dvdiag::ProcessWorkingSetMB(), nireText, rifeText);
+        intervalMaxAppMs_ = intervalMaxGapMs_ = 0.0;
+        intervalLateFrames_ = 0;
+    }
+
+    void OpenLogFolder() {
+        const std::wstring dir = dvlog::LogDirectory();
+        if (dir.empty()) return;
+        dvlog::Flush();
+        const std::wstring log = dvlog::CurrentLogPath();
+        const std::wstring args = L"/select,\"" + log + L"\"";
+        ShellExecuteW(hwnd_, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
     }
 
     // ------------------------------------------------------------ PS5 input capture
@@ -742,11 +938,13 @@ private:
                          SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
             fullscreen_ = false;
         }
+        LOG_INFO("app", "Fullscreen %s", fullscreen_ ? "on" : "off");
         SaveDword(L"Fullscreen", fullscreen_ ? 1 : 0);
         Redraw();
     }
 
     void OnSize(unsigned width, unsigned height) {
+        LOG_VERBOSE("app", "Window client size %ux%u", width, height);
         if (input_.Captured()) ClipToWindow();
         if (!rendererReady_ || !width || !height) return;
         renderer_.Resize(width, height);
@@ -796,6 +994,18 @@ private:
                 SetWindowTextW(hwnd_, renderer_.FrameGeneration()
                     ? L"PS5 DirectView | Motion interpolation: 30-in-60 (experimental)"
                     : L"PS5 DirectView | Motion interpolation: off");
+                return true;
+            case VK_F9:
+                if (ctrl) {
+                    const bool verbose = !dvlog::Verbose();
+                    dvlog::SetVerbose(verbose);
+                    SaveDword(L"LogVerbose", verbose ? 1 : 0);
+                    LOG_INFO("app", "Verbose logging %s", verbose ? "ON" : "off");
+                    SetWindowTextW(hwnd_, verbose ? L"PS5 DirectView | Verbose logging: on"
+                                                  : L"PS5 DirectView | Verbose logging: off");
+                } else {
+                    OpenLogFolder();
+                }
                 return true;
             case VK_F11: ToggleFullscreen(); return true;
             case VK_ESCAPE:
@@ -903,6 +1113,7 @@ private:
             case WM_DEVICECHANGE:
                 // Capture card plugged in: connect without waiting for the timer.
                 if (wparam == 0x0007 /* DBT_DEVNODES_CHANGED */) {
+                    LOG_VERBOSE("app", "Device list changed (USB plug/unplug)");
                     lastReconnectTick_ = 0;
                     TryReconnect();
                     if (ui_.SettingsOpen()) outputs_ = ListAudioOutputs();
@@ -934,7 +1145,12 @@ private:
             case WM_CLOSE:
                 DestroyWindow(hwnd);
                 return 0;
+            case WM_POWERBROADCAST:
+                if (wparam == PBT_APMSUSPEND) LOG_INFO("app", "PC is going to sleep");
+                else if (wparam == PBT_APMRESUMEAUTOMATIC) LOG_INFO("app", "PC resumed from sleep");
+                break;
             case WM_DESTROY:
+                LOG_INFO("app", "Window closing");
                 KillTimer(hwnd, kStatusTimer);
                 EndInputCapture();
                 SaveSettings(settings_);
@@ -954,15 +1170,35 @@ private:
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
         }
         if (!app) return DefWindowProcW(hwnd, message, wparam, lparam);
+        dvcrash::Heartbeat(); // modal loops (menus, dialogs, window drag) still dispatch here
         try {
             return app->Handle(hwnd, message, wparam, lparam);
         } catch (const std::exception& e) {
-            const auto wide = NarrowToWide(e.what());
+            LOG_ERROR("app", "Fatal error handling window message 0x%04X: %s", message, e.what());
+            const std::wstring report = dvcrash::ReportFatal(e.what());
+            const auto wide = NarrowToWide(e.what()) +
+                L"\n\nA crash report and dump were saved:\n" + report +
+                L"\n\nSession log:\n" + dvlog::CurrentLogPath();
             MessageBoxW(hwnd, wide.c_str(), L"PS5 DirectView error", MB_OK | MB_ICONERROR);
             DestroyWindow(hwnd);
             return 0;
         }
     }
+
+    // Diagnostics (see LogTick).
+    dvdiag::GpuMemoryProbe gpuMemory_;
+    std::wstring lastCaptureStatus_, lastSignal_, lastAudioStatus_, lastRpMessage_;
+    RpState lastRpState_ = RpState::NotPaired;
+    bool rpLogged_ = false;
+    StageLogState nireLog_, rifeLog_;
+    unsigned statsTick_ = 0;
+    std::uint64_t statsDroppedBase_ = 0;
+    size_t lastDeviceCount_ = static_cast<size_t>(-1);
+    ULONGLONG lastVramWarnTick_ = 0;
+    LONGLONG lastReceiveTime_ = 0;
+    double intervalMaxGapMs_ = 0.0, intervalMaxAppMs_ = 0.0;
+    unsigned intervalLateFrames_ = 0;
+    bool firstFrameLogged_ = false;
 
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
@@ -1013,15 +1249,41 @@ private:
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
+    // Logging and crash reporting come first so even startup failures leave
+    // a trace. "--verbose" (or Ctrl+F9 in the app, remembered) logs more.
+    bool verbose = LoadDword(L"LogVerbose", 0) != 0;
+    std::wstring startupFile;
+    {
+        int argc = 0;
+        if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+            for (int i = 1; i < argc; ++i) {
+                const std::wstring arg = argv[i];
+                if (arg == L"--verbose") verbose = true;
+                // "PS5DirectView.exe --file clip.mp4" opens a test video instead of USB.
+                else if (arg == L"--file" && i + 1 < argc) startupFile = argv[++i];
+            }
+            LocalFree(argv);
+        }
+    }
+    dvlog::Init(verbose);
+    dvcrash::Install();
+    dvcrash::MarkSessionStart();
+    dvdiag::LogBuild(GetCommandLineW());
+
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(com)) {
+        LOG_ERROR("app", "CoInitializeEx failed: %s", dvdiag::HResultText(com).c_str());
+        dvlog::Shutdown();
         MessageBoxW(nullptr, L"Failed to initialize COM.", L"PS5 DirectView",
                     MB_OK | MB_ICONERROR);
         return 1;
     }
     const HRESULT mf = MFStartup(MF_VERSION);
     if (FAILED(mf)) {
+        LOG_ERROR("app", "MFStartup failed: %s (Media Feature Pack missing on an N edition of Windows?)",
+                  dvdiag::HResultText(mf).c_str());
         CoUninitialize();
+        dvlog::Shutdown();
         MessageBoxW(nullptr, L"Failed to initialize Media Foundation.",
                     L"PS5 DirectView", MB_OK | MB_ICONERROR);
         return 1;
@@ -1029,22 +1291,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     int code = 0;
     try {
         App app;
-        // "PS5DirectView.exe --file clip.mp4" opens a test video instead of USB.
-        int argc = 0;
-        if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
-            for (int i = 1; i + 1 < argc; ++i)
-                if (std::wstring(argv[i]) == L"--file") app.SetStartupFile(argv[i + 1]);
-            LocalFree(argv);
-        }
+        if (!startupFile.empty()) app.SetStartupFile(startupFile);
         code = app.Run(instance);
     } catch (const std::exception& e) {
-        std::wstring text = NarrowToWide(e.what());
+        LOG_ERROR("app", "Fatal error: %s", e.what());
+        const std::wstring report = dvcrash::ReportFatal(e.what());
+        std::wstring text = NarrowToWide(e.what()) +
+            L"\n\nA crash report and dump were saved:\n" + report +
+            L"\n\nSession log:\n" + dvlog::CurrentLogPath();
         MessageBoxW(nullptr, text.c_str(), L"PS5 DirectView fatal error",
                     MB_OK | MB_ICONERROR);
         code = 1;
     }
     MFShutdown();
     CoUninitialize();
+    LOG_INFO("app", "Exit code %d", code);
+    dvcrash::MarkSessionCleanExit();
+    dvlog::Shutdown();
     return code;
 }
 

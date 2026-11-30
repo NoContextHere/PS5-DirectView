@@ -322,6 +322,7 @@ private:
     }
 
     void Fail(const std::wstring& why) {
+        LOG_ERROR("nire", "Stage failed: %s", dvlog::Utf8(why).c_str());
         failed_ = true;
         error_ = why;
     }
@@ -390,6 +391,9 @@ private:
             note_ = L"Tile overlap raised to " + std::to_wstring(overlap_) + L" px (model receptive field) to avoid seams.";
         tiles_ = tiled ? nire::PlanTiles(W, H, tileSize_, overlap_, align)
                        : std::vector<nire::Tile>{{0, 0, W, H, 0, 0, W, H}};
+        LOG_INFO("nire", "Plan for %dx%d: %s, scale %d/%d -> %dx%d, %zu tile(s) of %d px, overlap %d px",
+                 W, H, tiled ? "tiled" : "full frame", scale_.num, scale_.den, scale_.Out(W), scale_.Out(H),
+                 tiles_.size(), tiled ? tileSize_ : 0, overlap_);
 
         EnsureOutput(static_cast<unsigned>(scale_.Out(W)), static_cast<unsigned>(scale_.Out(H)));
         inputType_ = inputInfo.type == nvinfer1::DataType::kHALF ? dvtrt::TensorType::Float16 : dvtrt::TensorType::Float32;

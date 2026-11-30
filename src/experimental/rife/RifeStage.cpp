@@ -270,6 +270,7 @@ private:
     }
 
     void Fail(const std::string& why) {
+        LOG_ERROR("rife", "Stage failed: %s", why.c_str());
         error_ = why;
         if (timer_) CancelWaitableTimer(timer_);
     }

@@ -50,6 +50,8 @@ target_compile_features(dvtrt PUBLIC cxx_std_20 PRIVATE cuda_std_17)
 target_compile_definitions(dvtrt PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
 target_compile_options(dvtrt PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /EHsc /utf-8 /permissive->)
 target_include_directories(dvtrt PUBLIC ${DVTRT_DIR} ${TENSORRT_INCLUDE_DIR})
+# Log.h (dvlog) lives in src/; its implementation is linked from the app.
+target_include_directories(dvtrt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # Static cudart keeps the app from needing cudart64_*.dll; nvinfer DLLs are still needed at runtime.
 target_link_libraries(dvtrt PUBLIC CUDA::cudart_static ${TENSORRT_NVINFER} ${TENSORRT_ONNXPARSER} d3d11 dxgi)
 set_target_properties(dvtrt PROPERTIES CUDA_SEPARABLE_COMPILATION OFF CUDA_RUNTIME_LIBRARY Static)

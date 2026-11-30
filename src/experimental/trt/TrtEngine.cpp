@@ -7,7 +7,9 @@
 #ifdef _WIN32
   #include <windows.h>
 #endif
+#include <chrono>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 namespace dvtrt {
@@ -15,14 +17,13 @@ namespace dvtrt {
 // ---------------------------------------------------------------- logging
 
 void Logger::log(Severity severity, const char* msg) noexcept {
-    if (severity > Severity::kWARNING) return;
-#ifdef _WIN32
-    OutputDebugStringA("[TensorRT] ");
-    OutputDebugStringA(msg);
-    OutputDebugStringA("\n");
-#else
-    std::fprintf(stderr, "[TensorRT] %s\n", msg);
-#endif
+    // kVERBOSE is thousands of lines per engine build; it is never logged.
+    // kINFO goes to the DirectView log only with verbose logging on.
+    if (severity > Severity::kINFO) return;
+    const dvlog::Level level = severity <= Severity::kERROR ? dvlog::Level::Error
+                             : severity == Severity::kWARNING ? dvlog::Level::Warn
+                             : dvlog::Level::Verbose;
+    DV_LOG(level, "tensorrt", "%s", msg);
     if (severity <= Severity::kERROR) {
         std::lock_guard<std::mutex> lock(mutex_);
         lastError_ = msg;
@@ -33,6 +34,50 @@ std::string Logger::LastError() const { std::lock_guard<std::mutex> lock(mutex_)
 void Logger::ClearErrors() { std::lock_guard<std::mutex> lock(mutex_); lastError_.clear(); }
 
 Logger& GlobalLogger() { static Logger logger; return logger; }
+
+// ---------------------------------------------------------------- versions
+
+const char* DataTypeName(nvinfer1::DataType type) {
+    switch (type) {
+        case nvinfer1::DataType::kFLOAT: return "FP32";
+        case nvinfer1::DataType::kHALF: return "FP16";
+        case nvinfer1::DataType::kBF16: return "BF16";
+        case nvinfer1::DataType::kINT32: return "INT32";
+        case nvinfer1::DataType::kINT64: return "INT64";
+        case nvinfer1::DataType::kINT8: return "INT8";
+        case nvinfer1::DataType::kUINT8: return "UINT8";
+        case nvinfer1::DataType::kBOOL: return "BOOL";
+        case nvinfer1::DataType::kFP8: return "FP8";
+        default: return "?";
+    }
+}
+
+void LogRuntimeOnce(int device) {
+    static std::once_flag once;
+    std::call_once(once, [device] {
+        int runtime = 0, driver = 0;
+        cudaRuntimeGetVersion(&runtime);
+        cudaDriverGetVersion(&driver);
+        const int trt = getInferLibVersion();
+        // TensorRT 10+ encodes major*10000 + minor*100 + patch.
+        LOG_INFO("trt", "TensorRT headers %d.%d.%d, runtime DLL %d.%d.%d%s",
+                 NV_TENSORRT_MAJOR, NV_TENSORRT_MINOR, NV_TENSORRT_PATCH,
+                 trt / 10000, (trt / 100) % 100, trt % 100,
+                 trt / 10000 != NV_TENSORRT_MAJOR || (trt / 100) % 100 != NV_TENSORRT_MINOR
+                     ? "  <-- MISMATCH: put the matching nvinfer DLLs next to the exe" : "");
+        LOG_INFO("trt", "CUDA runtime %d.%d (static), driver supports CUDA %d.%d%s",
+                 runtime / 1000, (runtime % 1000) / 10, driver / 1000, (driver % 1000) / 10,
+                 driver < runtime ? "  <-- driver too old for this CUDA runtime: update the NVIDIA driver" : "");
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, device) == cudaSuccess) {
+            size_t freeMem = 0, totalMem = 0;
+            cudaMemGetInfo(&freeMem, &totalMem);
+            LOG_INFO("trt", "CUDA device %d: %s, compute %d.%d, %d SMs, %zu MB total, %zu MB free",
+                     device, prop.name, prop.major, prop.minor, prop.multiProcessorCount,
+                     totalMem >> 20, freeMem >> 20);
+        }
+    });
+}
 
 // ---------------------------------------------------------------- GPU info
 
@@ -189,7 +234,10 @@ struct TrtEngine::Rt {
 
 TrtEngine::TrtEngine(const std::filesystem::path& enginePath, int device)
     : device_(device), rt_(std::make_unique<Rt>()) {
+    const auto started = std::chrono::steady_clock::now();
+    LOG_INFO("trt", "Loading engine %s on CUDA device %d", enginePath.string().c_str(), device);
     CudaCheck(cudaSetDevice(device), "cudaSetDevice");
+    LogRuntimeOnce(device);
     const GpuInfo gpu = QueryGpu(device);
     if (gpu.computeMajor * 10 + gpu.computeMinor < 75)
         throw TrtError("GPU " + gpu.name + " is older than Turing (compute capability 7.5); TensorRT " +
@@ -200,8 +248,13 @@ TrtEngine::TrtEngine(const std::filesystem::path& enginePath, int device)
 
     EngineMeta meta;
     if (ReadEngineMeta(enginePath, meta)) {
+        LOG_INFO("trt", "Engine sidecar: TensorRT %d.%d.%d, built for %s (compute %d.%d) from %s",
+                 meta.trtMajor, meta.trtMinor, meta.trtPatch, meta.gpuName.c_str(), meta.computeMajor,
+                 meta.computeMinor, meta.source.c_str());
         const std::string why = CheckEngineCompatible(meta, gpu);
         if (!why.empty()) throw TrtError(why);
+    } else {
+        LOG_WARN("trt", "No .json sidecar next to the engine; can't pre-check its TensorRT/GPU version");
     }
 
     const std::vector<char> blob = ReadFile(enginePath);
@@ -221,6 +274,8 @@ TrtEngine::TrtEngine(const std::filesystem::path& enginePath, int device)
     const int64_t activation = rt_->engine->getDeviceMemorySizeV2();
     size_t freeMem = 0, totalMem = 0;
     CudaCheck(cudaMemGetInfo(&freeMem, &totalMem), "cudaMemGetInfo");
+    LOG_INFO("trt", "Deserialized %zu MB engine; activations need %lld MB, %zu of %zu MB VRAM free",
+             blob.size() >> 20, static_cast<long long>(activation >> 20), freeMem >> 20, totalMem >> 20);
     if (activation > 0 && static_cast<size_t>(activation) > freeMem)
         throw TrtError("Engine needs " + std::to_string(activation >> 20) + " MB of GPU memory but only " +
                        std::to_string(freeMem >> 20) + " MB is free. Try tiling or a smaller model.", true);
@@ -240,9 +295,13 @@ TrtEngine::TrtEngine(const std::filesystem::path& enginePath, int device)
         t.shape = rt_->engine->getTensorShape(t.name.c_str());
         if (rt_->engine->getTensorFormat(t.name.c_str()) != nvinfer1::TensorFormat::kLINEAR)
             throw TrtError("Tensor '" + t.name + "' is not in linear (NCHW) layout; rebuild the engine with linear I/O.");
+        LOG_INFO("trt", "  %s '%s' %s %s", t.isInput ? "input " : "output", t.name.c_str(),
+                 DataTypeName(t.type), DimsToString(t.shape).c_str());
         tensors_.push_back(std::move(t));
     }
     bindings_.resize(tensors_.size());
+    LOG_INFO("trt", "Engine ready in %.0f ms",
+             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
 }
 
 TrtEngine::~TrtEngine() {
@@ -269,6 +328,7 @@ void TrtEngine::SetInputShape(const std::string& name, const nvinfer1::Dims& dim
     bool same = current.nbDims == dims.nbDims;
     for (int i = 0; same && i < dims.nbDims; ++i) same = current.d[i] == dims.d[i];
     if (same && !shapesDirty_) return;
+    LOG_INFO("trt", "Input '%s' shape -> %s", name.c_str(), DimsToString(dims).c_str());
     if (!rt_->context->setInputShape(name.c_str(), dims))
         throw TrtError("Input shape " + DimsToString(dims) + " is outside the engine's optimisation profile for '" +
                        name + "'. Rebuild the engine with a profile that covers this resolution. " +
@@ -291,6 +351,9 @@ void TrtEngine::AllocateBuffers() {
         void* ptr = bindings_[i].external;
         if (!ptr) {
             bindings_[i].owned.Ensure(static_cast<size_t>(count) * ElementSize(t.type), "Allocate TensorRT I/O buffer");
+            LOG_VERBOSE("trt", "Buffer '%s' %s %s = %.1f MB", t.name.c_str(), DataTypeName(t.type),
+                        DimsToString(shape).c_str(),
+                        static_cast<double>(count) * ElementSize(t.type) / (1 << 20));
             ptr = bindings_[i].owned.Get();
         }
         if (!rt_->context->setTensorAddress(t.name.c_str(), ptr))

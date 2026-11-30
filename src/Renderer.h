@@ -56,7 +56,19 @@ public:
     HANDLE PacingTimer() const { return frameGenStage_ ? frameGenStage_->PacingTimer() : nullptr; }
     void OnPacingTimer();
 
+    // CPU time spent on the render thread per stage, summed since the last
+    // TakeTimings() (QueryPerformanceCounter, a few calls per frame). GPU
+    // work is asynchronous, so these are submit costs; Present also includes
+    // any wait for a free back buffer, which is where GPU overload shows up.
+    struct Timings {
+        std::uint64_t frames = 0, presents = 0, uploads = 0, gpuCopies = 0;
+        double convertMs = 0, upscaleMs = 0, frameGenMs = 0, presentMs = 0, totalMs = 0;
+        double maxTotalMs = 0, maxPresentMs = 0;
+    };
+    Timings TakeTimings() { const Timings t = timings_; timings_ = {}; return t; }
+
 private:
+    Timings timings_;
     friend struct D3DRendererTestAccess;
     void PresentFrame(const StageFrame& frame);
     ID3D11ShaderResourceView* CurrentView() const;

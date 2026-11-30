@@ -1,6 +1,8 @@
 #include "Capture.h"
 
 #ifdef _WIN32
+#include "Diagnostics.h"
+#include "Log.h"
 #include <avrt.h>
 #include <mfapi.h>
 #include <mferror.h>
@@ -54,6 +56,24 @@ struct NativeMode {
     GUID subtype{};
     long long score = 0;
 };
+
+// "MJPG", "YUY2", "NV12", "RGB32" ... for the log.
+std::string SubtypeName(const GUID& subtype) {
+    if (subtype == MFVideoFormat_RGB32) return "RGB32";
+    if (subtype == MFVideoFormat_ARGB32) return "ARGB32";
+    if (subtype == MFVideoFormat_RGB24) return "RGB24";
+    if (subtype == GUID_NULL) return "none";
+    char fourcc[5] = {};
+    for (int i = 0; i < 4; ++i) {
+        const char c = static_cast<char>((subtype.Data1 >> (8 * i)) & 0xFF);
+        fourcc[i] = (c >= 32 && c < 127) ? c : '?';
+    }
+    return fourcc;
+}
+
+const char* PixelName(PixelFormat pixel) {
+    return pixel == PixelFormat::YUY2 ? "YUY2" : pixel == PixelFormat::NV12 ? "NV12" : "BGRA";
+}
 
 bool IsUncompressed(const GUID& subtype) {
     return subtype == MFVideoFormat_YUY2 || subtype == MFVideoFormat_NV12 ||
@@ -255,6 +275,17 @@ void RestoreOutput(IMFSourceReader* reader, PixelFormat preferred) {
 FrameFormat Negotiate(IMFSourceReader* reader, bool gpu, GUID& nativeSubtype) {
     const auto modes = GetModes(reader);
     if (modes.empty()) throw std::runtime_error("Capture device provides no video modes.");
+    // Everything the card offers, best-scored first: this is what the card
+    // can actually be programmed to, not just what its box says.
+    LOG_INFO("capture", "Device offers %zu native modes (best first):", modes.size());
+    for (size_t i = 0; i < modes.size(); ++i) {
+        if (i >= 12 && !dvlog::Verbose()) {
+            LOG_INFO("capture", "  ... %zu more (verbose logging lists all)", modes.size() - i);
+            break;
+        }
+        LOG_INFO("capture", "  [%2zu] %ux%u @ %.3f fps %s (score %lld)", i, modes[i].width, modes[i].height,
+                 modes[i].fps, SubtypeName(modes[i].subtype).c_str(), modes[i].score);
+    }
 
     ComPtr<IMFSourceReaderEx> readerEx;
     reader->QueryInterface(IID_PPV_ARGS(&readerEx));
@@ -268,13 +299,27 @@ FrameFormat Negotiate(IMFSourceReader* reader, bool gpu, GUID& nativeSubtype) {
                                                    nullptr, native.type.Get()))) continue;
         }
         for (const GUID& subtype : OutputCandidates(native.subtype, gpu)) {
-            if (!RequestOutput(reader, subtype, &native)) continue;
+            if (!RequestOutput(reader, subtype, &native)) {
+                LOG_VERBOSE("capture", "  %ux%u %s -> %s output refused by the reader", native.width,
+                            native.height, SubtypeName(native.subtype).c_str(), SubtypeName(subtype).c_str());
+                continue;
+            }
             FrameFormat format;
             if (ReadOutputFormat(reader, native.fps, native.subtype, format)) {
                 nativeSubtype = native.subtype;
+                LOG_INFO("capture", "Negotiated %ux%u @ %.3f fps: device sends %s, app receives %s "
+                         "(stride %ld, %s %s range, %s decoder)",
+                         format.width, format.height, format.fps, SubtypeName(native.subtype).c_str(),
+                         PixelName(format.pixel), format.stride, format.bt709 ? "BT.709" : "BT.601",
+                         format.fullRange ? "full" : "limited", gpu ? "GPU" : "CPU");
                 return format;
             }
+            LOG_VERBOSE("capture", "  %ux%u %s -> %s output unusable (odd size/stride or unknown layout)",
+                        native.width, native.height, SubtypeName(native.subtype).c_str(),
+                        SubtypeName(subtype).c_str());
         }
+        LOG_INFO("capture", "Mode %ux%u @ %.2f %s could not be negotiated, trying the next one",
+                 native.width, native.height, native.fps, SubtypeName(native.subtype).c_str());
     }
     throw std::runtime_error(
         "Cannot negotiate a video format. Device may lack a compatible MJPEG/YUY2 decoder "
@@ -402,13 +447,20 @@ void CaptureService::Stop() {
     // the media source down from here: a synchronous ReadSample then never
     // returns (measured: shutdown hang). The worker tears it down itself.
     stop_ = true;
-    if (worker_.joinable()) worker_.join();
+    if (worker_.joinable()) {
+        const ULONGLONG start = GetTickCount64();
+        worker_.join();
+        const ULONGLONG took = GetTickCount64() - start;
+        if (took > 250) LOG_WARN("capture", "Capture thread took %llu ms to stop (ReadSample blocked?)", took);
+        else LOG_VERBOSE("capture", "Capture stopped in %llu ms", took);
+    }
     running_ = false;
 }
 
 void CaptureService::Worker(std::wstring link) {
     HRESULT initHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(initHr)) {
+        LOG_ERROR("capture", "Capture thread COM init failed: %s", dvdiag::HResultText(initHr).c_str());
         SetStatus(L"COM initialization failed: " + HResultText(initHr));
         running_ = false;
         return;
@@ -419,6 +471,9 @@ void CaptureService::Worker(std::wstring link) {
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Capture", &mmcssTask);
     if (mmcss) AvSetMmThreadPriority(mmcss, AVRT_PRIORITY_HIGH);
     else SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    LOG_INFO("capture", "Capture thread started for %s (MMCSS %s)", dvlog::Utf8(link).c_str(),
+             mmcss ? "Capture/high" : "unavailable, using THREAD_PRIORITY_HIGHEST");
+    const ULONGLONG openedAt = GetTickCount64();
     try {
         // All COM objects are destroyed before CoUninitialize.
         [&] {
@@ -472,11 +527,16 @@ void CaptureService::Worker(std::wstring link) {
             };
 
             bool gpu = deviceManager_ != nullptr;
+            if (!gpu) LOG_INFO("capture", "No D3D device manager: using CPU decode / upload");
             if (gpu) {
                 try { open(true); }
-                catch (const std::exception&) { gpu = false; }
+                catch (const std::exception& e) {
+                    LOG_WARN("capture", "GPU decode path failed (%s); retrying with CPU decode", e.what());
+                    gpu = false;
+                }
             }
             if (!gpu) open(false);
+            LOG_INFO("capture", "Capture open took %llu ms", GetTickCount64() - openedAt);
 
             // Decode path is known for sure once the first sample arrives:
             // GPU-decoded frames come back as IMFDXGIBuffer textures.
@@ -501,11 +561,16 @@ void CaptureService::Worker(std::wstring link) {
                 if (FAILED(hr)) {
                     if (gpu && framesReceived_ == 0 && ++gpuFailures < 2) {
                         // Hardware decoder refused this stream: retry on CPU.
+                        LOG_WARN("capture", "Hardware decoder failed on the first frame (%s); reopening with CPU decode",
+                                 dvdiag::HResultText(hr).c_str());
                         gpu = false;
                         open(false);
                         pathKnown = false;
                         continue;
                     }
+                    LOG_ERROR("capture", "ReadSample failed after %llu frames: %s",
+                              static_cast<unsigned long long>(framesReceived_.load()),
+                              dvdiag::HResultText(hr).c_str());
                     SetStatus(L"Capture read failed: " + HResultText(hr));
                     break;
                 }
@@ -517,15 +582,20 @@ void CaptureService::Worker(std::wstring link) {
                         const HRESULT seekHr = reader->SetCurrentPosition(GUID_NULL,
                                                                            position);
                         if (SUCCEEDED(seekHr)) {
+                            LOG_VERBOSE("capture", "Test file looped");
                             firstTimedFrame = true;
                             continue; // Loop local test files until device switched.
                         }
                     }
+                    LOG_WARN("capture", "%s", fileMode ? "Test video ended (could not loop)"
+                                                       : "Capture device ended the video stream (unplugged?)");
                     SetStatus(fileMode ? L"Test video ended (could not loop)." :
                                          L"Capture device ended the video stream.");
                     break;
                 }
                 if (streamFlags & MF_SOURCE_READERF_ERROR) {
+                    LOG_ERROR("capture", "Media Foundation reported an unrecoverable read error (stream flags 0x%08lX)",
+                              streamFlags);
                     SetStatus(L"Media Foundation reported an unrecoverable read error.");
                     break;
                 }
@@ -543,6 +613,11 @@ void CaptureService::Worker(std::wstring link) {
                                   ? S_OK : E_FAIL,
                               L"Read renegotiated video format");
                     }
+                    LOG_INFO("capture", "Format change from the %s: %ux%u @ %.3f %s -> %ux%u @ %.3f %s%s",
+                             (streamFlags & MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED) ? "device" : "decoder",
+                             format.width, format.height, format.fps, PixelName(format.pixel),
+                             changed.width, changed.height, changed.fps, PixelName(changed.pixel),
+                             outputReset ? " (output type restored)" : "");
                     format = changed;
                     SetStatus(Describe(format, nativeSubtype, decodePath, fileMode));
                             SetSignal(ShortDescribe(format, nativeSubtype, decodePath));
@@ -587,6 +662,13 @@ void CaptureService::Worker(std::wstring link) {
                                 (onGpu ? L"GPU decode" : L"CPU decode") :
                                 (onGpu ? L"GPU upload" : L"no decode");
                             pathKnown = true;
+                            UINT64 probe = 0;
+                            LOG_INFO("capture", "First frame after %llu ms: %ux%u %s, %s. Driver timestamps: %s",
+                                     GetTickCount64() - openedAt, format.width, format.height,
+                                     PixelName(format.pixel), dvlog::Utf8(decodePath).c_str(),
+                                     SUCCEEDED(sample->GetUINT64(MFSampleExtension_DeviceTimestamp, &probe))
+                                         ? "yes (USB latency is measured)"
+                                         : "no (USB latency can't be measured on this card)");
                             SetStatus(Describe(format, nativeSubtype, decodePath, fileMode));
                             SetSignal(ShortDescribe(format, nativeSubtype, decodePath));
                         }
@@ -615,8 +697,11 @@ void CaptureService::Worker(std::wstring link) {
         }();
     } catch (const std::exception& e) {
         const std::string msg(e.what());
+        if (!stop_) LOG_ERROR("capture", "Capture failed: %s", msg.c_str());
         SetStatus(std::wstring(msg.begin(), msg.end()));
     }
+    LOG_INFO("capture", "Capture thread exiting after %llu frames",
+             static_cast<unsigned long long>(framesReceived_.load()));
     latest_.Clear();
     if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
     running_ = false;

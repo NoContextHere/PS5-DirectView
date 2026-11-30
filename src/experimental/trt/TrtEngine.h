@@ -71,6 +71,9 @@ struct TensorInfo {
 };
 
 size_t ElementSize(nvinfer1::DataType type);
+const char* DataTypeName(nvinfer1::DataType type);
+// Logs TensorRT/CUDA runtime + driver versions and the GPU, once per process.
+void LogRuntimeOnce(int device);
 std::string DimsToString(const nvinfer1::Dims& dims);
 
 class TrtEngine {

@@ -15,6 +15,8 @@ experimental stages.
 | Audio | `src/Audio.cpp` | HDMI audio passthrough (WASAPI). |
 | Input | `src/InputManager.cpp` | Raw mouse/keyboard to controller state. |
 | Remote Play | `src/RemotePlayClient.cpp` (chiaki core) | Sends controller state to the PS5. Video from Remote Play is dropped undecoded. |
+| Log writer | `src/Log.cpp` | Drains the in-memory log ring to disk ~4x a second (below-normal priority). |
+| Crash reporter / watchdog | `src/CrashHandler.cpp` | Idle until a crash; the watchdog checks the UI thread heartbeat once a second. See [DIAGNOSTICS.md](DIAGNOSTICS.md). |
 
 ## Frame path (Windows)
 
