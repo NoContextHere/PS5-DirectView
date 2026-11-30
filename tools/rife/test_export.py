@@ -24,8 +24,9 @@ def test_names():
         assert canonical_version(spelling) == "4.25-lite", spelling
     assert model_id("4.26.heavy") == "rife-v4.26-heavy"
     assert weights_name("4.25-lite") == "flownet_v4.25.lite.pkl"
+    assert canonical_version("rife-v4.6") == "4.6" and canonical_version("4.17.lite") == "4.17-lite"
     try:
-        canonical_version("4.6")
+        canonical_version("4.12")  # older layout with a different encoder: not exported
     except ValueError:
         pass
     else:
@@ -100,10 +101,12 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         ckpts = test_checkpoint_roundtrip(tmp)
         cases = [("4.26", 1.0, "fp32"), ("4.26", 1.0, "fp16"), ("4.25-lite", 1.0, "fp16"),
-                 ("4.26-heavy", 1.0, "fp16"), ("4.26", 0.5, "fp32")]
+                 ("4.26-heavy", 1.0, "fp16"), ("4.26", 0.5, "fp32"), ("4.6", 1.0, "fp16"),
+                 ("4.15-lite", 1.0, "fp16")]
         if not quick:
             cases += [("4.25-lite", 0.5, "fp16"), ("4.25", 1.0, "fp32"), ("4.25-heavy", 1.0, "fp16"),
-                      ("4.22", 1.0, "fp32"), ("4.22-lite", 1.0, "fp16")]
+                      ("4.22", 1.0, "fp32"), ("4.22-lite", 1.0, "fp16"), ("4.18", 1.0, "fp16"),
+                      ("4.6", 0.5, "fp32"), ("4.20", 1.0, "fp16")]
         for v, scale, prec in cases:
             out = os.path.join(tmp, f"rife_v{v}_s{scale}_{prec}.onnx")
             export_onnx.main(["--model", v, "--checkpoint", ckpts[v], "--scale", str(scale),

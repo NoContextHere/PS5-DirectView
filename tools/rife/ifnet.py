@@ -1,17 +1,23 @@
-# RIFE 4.x IFNet architectures (4.22 to 4.26, lite and heavy), used only to
-# export the model to ONNX.
+# RIFE 4.x IFNet architectures (4.6, 4.13 to 4.26, lite and heavy), used only
+# to export the model to ONNX.
 #
 # Adapted from vs-rife 5.7.0 (vsrife/IFNet_HDv3_v4_*.py and warplayer.py),
 # Copyright (c) 2021 HolyWu, MIT License, which is itself based on
 # Practical-RIFE, Copyright (c) 2021 hzwer, MIT License.
 # See third_party/rife/LICENSE for both notices.
 #
-# Every version from 4.22 on shares one layout: a small conv "Head" encoder,
-# then 4 or 5 IFBlocks that refine the flow coarse to fine. They differ only
-# in widths, encoder channels and the downscale of each block, so one class
-# driven by the ARCHS table covers all of them. Parameter names are unchanged
-# from upstream, so the official flownet_v<version>.pkl files load without
-# remapping (test_export.py checks this against vs-rife's own modules).
+# Three layouts ("families") cover every supported version. All refine the
+# flow coarse to fine with 4 or 5 IFBlocks and differ only in widths, encoder
+# channels and the downscale of each block, so one class driven by the ARCHS
+# table builds all of them:
+#   4.6   no encoder; each block adds to the mask (mask = mask + m).
+#   4.13  a small conv "Head" encoder (4.13-4.20, 4.24, and the 4.15-4.17
+#         lites); each block replaces the mask.
+#   4.22  Head encoder, and each block also hands 8 feature channels to the
+#         next one (4.21-4.23, 4.25, 4.26 and their lite/heavy versions).
+# Parameter names are unchanged from upstream, so the official
+# flownet_v<version>.pkl files load without remapping. test_vsrife_parity.py
+# checks every version against vs-rife's own modules.
 #
 # Changes from upstream for DirectView:
 #   * The sampling grid and flow normaliser are computed inside the graph from
@@ -24,24 +30,43 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-# head: Head hidden width, enc: encoder output channels per frame,
-# blocks: IFBlock widths (coarse to fine), scales: downscale of each block at
-# flow scale 1.0, modulo: input size multiple at flow scale 1.0 (vs-rife).
+# family: layout (see the top of this file), head: Head hidden width (0 = no
+# encoder), enc: encoder output channels per frame, blocks: IFBlock widths
+# (coarse to fine), scales: downscale of each block at flow scale 1.0,
+# modulo: input size multiple at flow scale 1.0 (vs-rife).
+_V413 = dict(family="4.13", head=32, enc=8, blocks=(192, 128, 96, 64), scales=(8, 4, 2, 1), modulo=32)
+_V413_LITE = dict(family="4.13", head=16, enc=4, blocks=(128, 96, 64, 48), scales=(8, 4, 2, 1), modulo=32)
+_V421 = dict(family="4.22", head=32, enc=8, blocks=(256, 192, 96, 48), scales=(8, 4, 2, 1), modulo=32)
 ARCHS = {
-    "4.22":       dict(head=32, enc=8, blocks=(256, 192, 96, 48), scales=(8, 4, 2, 1), modulo=32,
-                       name="RIFE 4.22"),
-    "4.22-lite":  dict(head=16, enc=4, blocks=(192, 128, 64, 32), scales=(8, 4, 2, 1), modulo=32,
+    "4.6":        dict(family="4.6", head=0, enc=0, blocks=(192, 128, 96, 64), scales=(8, 4, 2, 1), modulo=32,
+                       name="RIFE 4.6"),
+    "4.13":       dict(_V413, name="RIFE 4.13"),
+    "4.14":       dict(_V413, name="RIFE 4.14"),
+    "4.15":       dict(_V413, name="RIFE 4.15"),
+    "4.15-lite":  dict(_V413_LITE, name="RIFE 4.15 Lite"),
+    "4.16-lite":  dict(_V413_LITE, name="RIFE 4.16 Lite"),
+    "4.17":       dict(_V413, name="RIFE 4.17"),
+    "4.17-lite":  dict(_V413_LITE, name="RIFE 4.17 Lite"),
+    "4.18":       dict(_V413, name="RIFE 4.18"),
+    "4.19":       dict(_V413, name="RIFE 4.19"),
+    "4.20":       dict(family="4.13", head=32, enc=8, blocks=(384, 192, 96, 48), scales=(8, 4, 2, 1), modulo=32,
+                       name="RIFE 4.20"),
+    "4.21":       dict(_V421, name="RIFE 4.21"),
+    "4.22":       dict(_V421, name="RIFE 4.22"),
+    "4.22-lite":  dict(family="4.22", head=16, enc=4, blocks=(192, 128, 64, 32), scales=(8, 4, 2, 1), modulo=32,
                        name="RIFE 4.22 Lite"),
-    "4.25":       dict(head=16, enc=4, blocks=(192, 128, 96, 64, 32), scales=(16, 8, 4, 2, 1), modulo=64,
-                       name="RIFE 4.25"),
-    "4.25-lite":  dict(head=16, enc=4, blocks=(192, 128, 96, 64, 24), scales=(32, 16, 8, 4, 1), modulo=128,
-                       name="RIFE 4.25 Lite"),
-    "4.25-heavy": dict(head=16, enc=4, blocks=(384, 256, 192, 128, 64), scales=(16, 8, 4, 2, 1), modulo=64,
-                       name="RIFE 4.25 Heavy"),
-    "4.26":       dict(head=16, enc=4, blocks=(192, 128, 96, 64, 32), scales=(16, 8, 4, 2, 1), modulo=64,
-                       name="RIFE 4.26"),
-    "4.26-heavy": dict(head=16, enc=16, blocks=(192, 128, 96, 64, 32), scales=(16, 8, 4, 2, 1), modulo=64,
-                       name="RIFE 4.26 Heavy"),
+    "4.23":       dict(_V421, name="RIFE 4.23"),
+    "4.24":       dict(_V413, name="RIFE 4.24"),
+    "4.25":       dict(family="4.22", head=16, enc=4, blocks=(192, 128, 96, 64, 32), scales=(16, 8, 4, 2, 1),
+                       modulo=64, name="RIFE 4.25"),
+    "4.25-lite":  dict(family="4.22", head=16, enc=4, blocks=(192, 128, 96, 64, 24), scales=(32, 16, 8, 4, 1),
+                       modulo=128, name="RIFE 4.25 Lite"),
+    "4.25-heavy": dict(family="4.22", head=16, enc=4, blocks=(384, 256, 192, 128, 64), scales=(16, 8, 4, 2, 1),
+                       modulo=64, name="RIFE 4.25 Heavy"),
+    "4.26":       dict(family="4.22", head=16, enc=4, blocks=(192, 128, 96, 64, 32), scales=(16, 8, 4, 2, 1),
+                       modulo=64, name="RIFE 4.26"),
+    "4.26-heavy": dict(family="4.22", head=16, enc=16, blocks=(192, 128, 96, 64, 32), scales=(16, 8, 4, 2, 1),
+                       modulo=64, name="RIFE 4.26 Heavy"),
 }
 
 
@@ -112,11 +137,12 @@ class ResConv(nn.Module):
 
 
 class IFBlock(nn.Module):
-    def __init__(self, in_planes, c=64):
+    def __init__(self, in_planes, c=64, out=13):
         super().__init__()
         self.conv0 = nn.Sequential(conv(in_planes, c // 2, 3, 2, 1), conv(c // 2, c, 3, 2, 1))
         self.convblock = nn.Sequential(*[ResConv(c) for _ in range(8)])
-        self.lastconv = nn.Sequential(nn.ConvTranspose2d(c, 4 * 13, 4, 2, 1), nn.PixelShuffle(2))
+        # out = 4 flow + 1 mask (+ 8 features in the 4.22 family).
+        self.lastconv = nn.Sequential(nn.ConvTranspose2d(c, 4 * out, 4, 2, 1), nn.PixelShuffle(2))
 
     def forward(self, x, flow=None, scale=1.0):
         x = F.interpolate(x, scale_factor=1.0 / scale, mode="bilinear")
@@ -131,18 +157,23 @@ class IFBlock(nn.Module):
 
 
 class IFNet(nn.Module):
-    """RIFE 4.22-4.26 flow network. Parameter names match the official .pkl files."""
+    """RIFE 4.x flow network (see ARCHS). Parameter names match the official .pkl files."""
 
     def __init__(self, version="4.26", scale=1.0):
         super().__init__()
         self.version = canonical_version(version)
         a = ARCHS[self.version]
+        self.family = a["family"]
         enc = a["enc"]
-        # Block 0 sees img0, img1, f0, f1, t; later blocks see warped0,
-        # warped1, warped f0/f1, t, mask, 8 feature channels and the flow (4).
+        feat = self.family == "4.22"
+        # Block 0 sees img0, img1, (f0, f1,) t. Later blocks see warped0,
+        # warped1, (warped f0/f1,) t, mask, (8 feature channels,) and the
+        # flow (4), which IFBlock concatenates itself.
         for i, c in enumerate(a["blocks"]):
-            setattr(self, f"block{i}", IFBlock(7 + 2 * enc if i == 0 else 20 + 2 * enc, c=c))
-        self.encode = Head(a["head"], enc)
+            planes = 7 + 2 * enc if i == 0 else 12 + 2 * enc + (8 if feat else 0)
+            setattr(self, f"block{i}", IFBlock(planes, c=c, out=13 if feat else 6))
+        if a["head"]:
+            self.encode = Head(a["head"], enc)
         self.scale_list = [s / scale for s in a["scales"]]
         self.flow_scale = scale
 
@@ -201,8 +232,10 @@ class RifeInterpolator(nn.Module):
         # export); only the warp is forced to FP32 (see _warp).
         img0 = img0.clamp(0.0, 1.0)
         img1 = img1.clamp(0.0, 1.0)
-        f0 = n.encode(img0)
-        f1 = n.encode(img1)
+        has_enc = hasattr(n, "encode")
+        if has_enc:
+            f0 = n.encode(img0)
+            f1 = n.encode(img1)
         zero = img0[:, :1] * 0.0
         t = zero + (timestep if self.timestep_input else self.timestep)
         grid, div_x, div_y = _grid_like(zero)
@@ -210,13 +243,18 @@ class RifeInterpolator(nn.Module):
         flow = mask = feat = None
         for i, block in enumerate(n.blocks()):
             if flow is None:
-                flow, mask, feat = block(torch.cat((img0, img1, f0, f1, t), 1), None, scale=n.scale_list[i])
+                x = torch.cat((img0, img1, f0, f1, t), 1) if has_enc else torch.cat((img0, img1, t), 1)
+                flow, mask, feat = block(x, None, scale=n.scale_list[i])
             else:
-                wf0 = _warp(f0, flow[:, :2], grid, div_x, div_y)
-                wf1 = _warp(f1, flow[:, 2:4], grid, div_x, div_y)
-                fd, mask, feat = block(torch.cat((warped0, warped1, wf0, wf1, t, mask, feat), 1), flow,
-                                       scale=n.scale_list[i])
+                parts = [warped0, warped1]
+                if has_enc:
+                    parts += [_warp(f0, flow[:, :2], grid, div_x, div_y), _warp(f1, flow[:, 2:4], grid, div_x, div_y)]
+                parts += [t, mask]
+                if n.family == "4.22":
+                    parts.append(feat)
+                fd, m, feat = block(torch.cat(parts, 1), flow, scale=n.scale_list[i])
                 flow = flow + fd
+                mask = mask + m if n.family == "4.6" else m
             warped0 = _warp(img0, flow[:, :2], grid, div_x, div_y)
             warped1 = _warp(img1, flow[:, 2:4], grid, div_x, div_y)
         mask = torch.sigmoid(mask)

@@ -2,8 +2,8 @@
 
     python download_weights.py [--model 4.26] [--out models]
 
---model: 4.22, 4.22-lite, 4.25, 4.25-lite, 4.25-heavy, 4.26, 4.26-heavy, or
-"all". Source: the vs-rife release mirror of the official Practical-RIFE
+--model: any version in ifnet.ARCHS (4.6, 4.13 to 4.26 and their lite /
+heavy versions), or "all". Source: the vs-rife release mirror of the official Practical-RIFE
 weights (MIT). The official upstream links are Google Drive, listed in the
 Practical-RIFE README; if you download from there instead, extract
 flownet.pkl from the zip and rename it to the file name printed here.
