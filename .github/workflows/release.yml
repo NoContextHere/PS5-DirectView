@@ -144,11 +144,11 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Build
-        run: cmake --build build --config Release --parallel --target PS5DirectView InputTests CryptoTests ExperimentalTests FrameGenerationTests
+        run: cmake --build build --config Release --parallel --target PS5DirectView InputTests CryptoTests ExperimentalTests FrameGenerationTests ModelCatalogTests
       - name: Tests
         shell: pwsh
         run: |
-          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','FrameGenerationTests') {
+          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','FrameGenerationTests','ModelCatalogTests') {
             Write-Host "== $t"; & "build\Release\$t.exe"; if ($LASTEXITCODE -ne 0) { exit 1 }
           }
       - name: Package
