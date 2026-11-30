@@ -164,12 +164,18 @@ int main() {
         Check(pick(r2070, 7, 5, 40, 8, "framegen", 0, 0) == "rife_v4.25-lite_s1.0_fp16.onnx", "2070 Super, size unknown: 4.25 lite");
         Check(pick(r2070, 7, 5, 40, 8, "framegen", 2560, 1440) == "rife_v4.25-lite_s1.0_fp16.onnx", "2070 Super 1440p: 4.25 lite");
         Check(pick(r2070, 7, 5, 40, 8, "framegen", 3840, 2160) == "rife_v4.25-lite_s1.0_fp16.onnx", "2070 Super 4K: 4.25 lite");
-        Check(pick(r3080, 8, 6, 68, 10, "upscaler", 1920, 1080) == "nire_small_x2.onnx", "3080 1080p: small upscaler");
+        Check(pick(r3080, 8, 6, 68, 10, "upscaler", 1920, 1080) == "nire_base_x2.onnx", "3080 1080p: base upscaler");
         Check(pick(r3080, 8, 6, 68, 10, "upscaler", 2560, 1440) == "nire_small_x2.onnx", "3080 1440p: small upscaler");
+        Check(pick("NVIDIA GeForce RTX 3060", 8, 6, 28, 12, "upscaler", 1920, 1080) == "nire_small_x2.onnx",
+              "3060 (light) 1080p: small upscaler");
+        Check(pick("NVIDIA GeForce RTX 4060", 8, 9, 24, 8, "upscaler", 1920, 1080) == "nire_base_x2.onnx",
+              "4060 (medium) 1080p: base upscaler");
         Check(pick(r3080, 8, 6, 68, 10, "framegen", 1920, 1080) == "rife_v4.25_s1.0_fp16.onnx", "3080 1080p: 4.25");
         Check(pick(r3080, 8, 6, 68, 10, "framegen", 3840, 2160) == "rife_v4.25-lite_s1.0_fp16.onnx", "3080 4K: 4.25 lite");
-        Check(pick(r4090, 8, 9, 128, 24, "upscaler", 1920, 1080) == "nire_small_x2.onnx", "4090 1080p: small upscaler");
-        Check(pick(r4090, 8, 9, 128, 24, "upscaler", 2560, 1440) == "nire_small_x2.onnx", "4090 1440p: small upscaler");
+        Check(pick(r4090, 8, 9, 128, 24, "upscaler", 1920, 1080) == "nire_base_x2.onnx", "4090 1080p: base upscaler");
+        Check(pick(r4090, 8, 9, 128, 24, "upscaler", 2560, 1440) == "nire_base_x2.onnx", "4090 1440p: base upscaler");
+        Check(pick(r4090, 8, 9, 128, 24, "upscaler", 3840, 2160).find("up to 2560") != std::string::npos,
+              "4090 4K capture: no upscaler, and says why");
         Check(pick(r4090, 8, 9, 128, 24, "framegen", 1920, 1080) == "rife_v4.25-heavy_s1.0_fp16.onnx", "4090 1080p: 4.25 heavy");
         Check(pick(r4090, 8, 9, 128, 24, "framegen", 2560, 1440) == "rife_v4.25_s1.0_fp16.onnx", "4090 1440p: 4.25");
         Check(pick(r4090, 8, 9, 128, 24, "framegen", 3840, 2160) == "rife_v4.25_s1.0_fp16.onnx", "4090 4K: 4.25");

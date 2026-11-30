@@ -48,16 +48,20 @@ is cached under `%LOCALAPPDATA%\PS5DirectView` and reused after that.
 - Picked for your GPU when you don't choose a file: RIFE 4.25 lite on GTX 16,
   RTX 20 and RTX 3050 / 3060, RIFE 4.25 on RTX 3060 Ti to 3090 Ti and RTX
   4060 / 5060, RIFE 4.25 heavy on RTX 4070 / 5070 and up (frames up to 1080p),
-  and the NIRE small x2 upscaler, trained by this project on open 4K film
-  footage (+1.2 dB over Lanczos on the test frames).
+  and two upscalers trained by this project on open 4K film footage: NIRE
+  small x2 (+1.2 dB over Lanczos on the test frames) on GTX 16, RTX 20 and
+  RTX 3050 / 3060, and the bigger NIRE base x2 (a little better again, mostly
+  in fine detail) on RTX 2080 Ti, RTX 3060 Ti and up for captures up to
+  1080p, and on RTX 4070 / 5070 and up for captures up to 1440p.
 - 12 extras to choose by hand in the Experimental tab: RIFE 4.15 lite, 4.6,
   4.17 lite, 4.18, 4.22 lite, 4.22, 4.26 and 4.26 heavy, and four ready-made
   upscalers from OpenModelDB (NomosUni Compact, HFA2k Compact for anime-style
   games, Compact and UltraCompact). The upscaler extras look better on
   capture-card damage but are 17 to 33 times heavier than NIRE small, so they
   will only keep up on fast cards, if at all.
-- Your own model can become the default (docs/MODELS.md). A larger NIRE model
-  for RTX 30 / 40 / 50 is still being trained and will follow in an update.
+- Your own model can become the default (docs/MODELS.md). An even larger NIRE
+  model is included only as a training config (`tools/models/configs`): it is
+  too slow to train without a GPU.
 
 **Everything else**
 - Settings split into Video & audio, Controller and Experimental tabs, FPS and

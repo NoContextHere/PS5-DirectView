@@ -33,7 +33,8 @@ To rebuild the pack after changing `defaults.json`:
 
 ```
 python tools/nire/train.py --config tools/models/configs/default_small_x2.yaml --device cpu --set data.root=<trainset>/dataset --set train.out=tools/models/checkpoints/ck_small   # only to retrain
-python tools/models/build_pack.py --rife-weights <dir with flownet_v4.*.pkl> --out .
+python tools/nire/train.py --config tools/models/configs/default_base_x2.yaml --device cpu --set data.root=<trainset>/dataset --set train.out=tools/models/checkpoints/ck_base     # only to retrain
+python tools/models/build_pack.py --rife-weights <dir with flownet_v4.*.pkl> --out . --reuse   # --reuse keeps files already in models/; without it also pass --sr-weights <fetch.py output>
 python tools/models/check_pack.py --models models --testset <testset>
 ```
 

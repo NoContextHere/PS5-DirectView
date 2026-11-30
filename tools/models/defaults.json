@@ -12,6 +12,16 @@
       "training": "tools/models/configs/default_small_x2.yaml on tools/models/make_trainset.py output"
     },
     {
+      "id": "nire_base_x2",
+      "source": "nire",
+      "checkpoint": "ck_base/best.pth",
+      "name": "NIRE base x2",
+      "license": "AGPL-3.0, same as DirectView; trained on CC-BY 3.0 footage (see below)",
+      "author": "DirectView project",
+      "source_url": "https://github.com/NoContextHere/PS5-DirectView/blob/main/tools/models/configs/default_base_x2.yaml",
+      "training": "tools/models/configs/default_base_x2.yaml on tools/models/make_trainset.py output"
+    },
+    {
       "id": "2x-NomosUni-compact-multijpg",
       "source": "openmodeldb",
       "checkpoint": "2x-NomosUni-compact-multijpg",
@@ -197,41 +207,15 @@
   ],
   "rules": {
     "upscaler": [
-      {
-        "match": [
-          "any"
-        ],
-        "max_long_side": 2560,
-        "file": "nire/nire_small_x2.onnx"
-      }
+      {"match": ["heavy"], "max_long_side": 2560, "file": "nire/nire_base_x2.onnx"},
+      {"match": ["medium"], "max_long_side": 1920, "file": "nire/nire_base_x2.onnx"},
+      {"match": ["any"], "max_long_side": 2560, "file": "nire/nire_small_x2.onnx"}
     ],
     "framegen": [
-      {
-        "match": [
-          "heavy"
-        ],
-        "max_long_side": 1920,
-        "file": "rife/rife_v4.25-heavy_s1.0_fp16.onnx"
-      },
-      {
-        "match": [
-          "heavy"
-        ],
-        "file": "rife/rife_v4.25_s1.0_fp16.onnx"
-      },
-      {
-        "match": [
-          "medium"
-        ],
-        "max_long_side": 2560,
-        "file": "rife/rife_v4.25_s1.0_fp16.onnx"
-      },
-      {
-        "match": [
-          "any"
-        ],
-        "file": "rife/rife_v4.25-lite_s1.0_fp16.onnx"
-      }
+      {"match": ["heavy"], "max_long_side": 1920, "file": "rife/rife_v4.25-heavy_s1.0_fp16.onnx"},
+      {"match": ["heavy"], "file": "rife/rife_v4.25_s1.0_fp16.onnx"},
+      {"match": ["medium"], "max_long_side": 2560, "file": "rife/rife_v4.25_s1.0_fp16.onnx"},
+      {"match": ["any"], "file": "rife/rife_v4.25-lite_s1.0_fp16.onnx"}
     ]
   },
   "license_notes": [
