@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to create or update, e.g. v1.4.0 (test builds e.g. v1.4.0-test.2)
+        description: Release tag to create or update, e.g. v1.0.0 (test builds e.g. v1.0.1-test.1)
         required: true
         type: string
       prerelease:

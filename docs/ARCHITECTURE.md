@@ -3,8 +3,8 @@
 A short map of how a frame gets from the capture card to the screen, where
 the existing picture features live, and where the experimental stages
 (NIRE upscaling, RIFE frame generation) plug in. DirectView is Windows-only
-(the macOS port was removed in v1.4.0; it is still in upstream and in this
-repository's history up to v1.3.0).
+(the macOS port was removed in this edition's v1.0.0; it is still in upstream
+and in this repository's history up to DirectView v1.3.0).
 
 ## Threads
 

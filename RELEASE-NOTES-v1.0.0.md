@@ -1,12 +1,14 @@
-# PS5 DirectView v1.4.0: No Context Edition
+# PS5 DirectView v1.0.0: No Context Edition
 
 The first full release of this build: a reworked settings UI, the
 **Experimental** tab with the **RIFE** frame generator and the **NIRE**
 upscaler, ready-to-use models for both, picked for your GPU, a one-click GPU
 self-check, plus logs and crash reports. DirectView is now Windows-only.
 
-The two earlier test builds are kept as pre-releases: **v0.8.0** (published
-as v1.4.0-test.1) and **v0.9.0** (the first v1.4.0 candidate).
+This edition's version numbers start again at 1.0: it builds on the original
+DirectView v1.3.0. The two earlier test builds are kept as pre-releases:
+**v0.8.0** (published as v1.4.0-test.1) and **v0.9.0** (the first release
+candidate).
 
 > **Please read before trying NIRE or RIFE.** Both are compiled with CUDA 13.5
 > and TensorRT 11.5 and pass their CPU-side tests, but **neither has ever run on
@@ -21,8 +23,8 @@ as v1.4.0-test.1) and **v0.9.0** (the first v1.4.0 candidate).
 
 | File | For |
 |---|---|
-| `PS5DirectView-v1.4.0-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580 or newer. Everything is included: NIRE + RIFE, the TensorRT 11.5 runtime, the models and the GPU self-check. Unzip and run. |
-| `PS5DirectView-v1.4.0-windows-x64.zip` | Any other PC. The same app without NIRE and RIFE (the Experimental tab says so). Small and no GPU requirements. |
+| `PS5DirectView-v1.0.0-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580 or newer. Everything is included: NIRE + RIFE, the TensorRT 11.5 runtime, the models and the GPU self-check. Unzip and run. |
+| `PS5DirectView-v1.0.0-windows-x64.zip` | Any other PC. The same app without NIRE and RIFE (the Experimental tab says so). Small and no GPU requirements. |
 
 Each zip has a `.sha256` file next to it. Windows 10 or 11, x64.
 
@@ -38,7 +40,7 @@ and saves a report to
 `%LOCALAPPDATA%\PS5DirectView\selfcheck\GPU-SelfCheck-<date>_<time>.txt`. The
 first run takes roughly 5 to 15 minutes (docs/GPU-SELF-CHECK.md).
 
-## What's new since v1.3.0
+## What's new since DirectView v1.3.0
 
 **RIFE frame generation** (Experimental tab, X)
 - RIFE runs in TensorRT inside DirectView: 30 fps to 60, and 60 to 120 on a
@@ -123,7 +125,7 @@ first run takes roughly 5 to 15 minutes (docs/GPU-SELF-CHECK.md).
 - An unexpected audio error ends that audio pass and retries after a second
   instead of closing DirectView.
 - **Windows only.** The macOS port could not be built or tested any more and
-  has been removed. v1.3.0 is the last version of this build with it; the
+  has been removed. DirectView v1.3.0 is the last version with it here; the
   original DirectView by babymonie still has its own macOS port.
 
 ## Good to know
@@ -136,7 +138,7 @@ first run takes roughly 5 to 15 minutes (docs/GPU-SELF-CHECK.md).
 - Many USB capture cards deliver 1080p over USB even with a 4K signal going in.
   NIRE and RIFE work on whatever the card really sends.
 - Not built yet: temporal NIRE (NIRE-T1) and INT8 engines.
-- The shader-based 30-in-60 interpolator (F7) and FSR 1 (F6) from v1.3.0 work
+- The shader-based 30-in-60 interpolator (F7) and FSR 1 (F6) from DirectView v1.3.0 work
   on any GPU, as before. RIFE and F7 can't be on at the same time.
 
 ## Licences
