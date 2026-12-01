@@ -84,7 +84,7 @@ first run takes roughly 5 to 15 minutes (docs/GPU-SELF-CHECK.md).
   model is included only as a training config (`tools/models/configs`): it is
   too slow to train without a GPU.
 
-**NIRE and RIFE together**
+**Shared by NIRE and RIFE**
 - From the second frame on, each network runs as one recorded CUDA graph
   instead of launching every layer from the CPU, which saves CPU time and the
   gaps between layers. If the GPU or driver refuses, that model falls back to
