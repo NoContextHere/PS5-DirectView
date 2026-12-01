@@ -29,7 +29,7 @@ Each line: local time, seconds since start, level (`E`rror, `W`arning,
 `I`nfo, `V`erbose), subsystem, thread id, message.
 
 ```
-14:02:11.512 +    0.012 I app      [ 9120] PS5 DirectView 1.3.0 (built ...), release
+14:02:11.512 +    0.012 I app      [ 9120] PS5 DirectView 1.4.0 (built ...), release
 14:02:11.513 +    0.013 I env      [ 9120] GPU 0 (RENDER): NVIDIA GeForce RTX 2070 SUPER [NVIDIA 10DE:1E84 ...] VRAM 8031 MB, driver 32.0.15.xxxx (NVIDIA 5xx.xx)
 14:02:11.640 +    0.140 I capture  [ 4410] Device offers 34 native modes (best first):
 14:02:11.640 +    0.140 I capture  [ 4410]   [ 0] 1920x1080 @ 60.000 fps MJPG (score ...)

@@ -8,10 +8,10 @@ It lives in **Settings → Experimental → Frame generation → RIFE**, next to
 original shader 30-in-60 interpolator, which is kept as the default and as the
 fallback. Only one of the two runs at a time.
 
-> **Status: built and unit-tested in CI/Linux, not yet run on an NVIDIA GPU.**
+> **Status: built for Windows and unit-tested, not yet run on an NVIDIA GPU.**
 > Nothing in this document is a measured GPU result. The numbers that matter
 > (inference ms, capture-to-display latency, steady output) have to come from
-> your PC; section 7 says how to get them, and the log has what is needed to
+> your PC; section 9 says how to get them, and the log has what is needed to
 > debug a bad run (section 6).
 
 ## 1. What runs where
@@ -268,7 +268,9 @@ python validate_onnx.py --checkpoint models\flownet_v4.26.pkl --onnx models\rife
 
 ### 7.3 Build DirectView with RIFE
 
-Install, then point CMake at them:
+Skip this with the NVIDIA download: it has RIFE built in and brings the
+TensorRT DLLs. Building yourself is only for changing the code. Install, then
+point CMake at them:
 
 * Visual Studio 2022 (MSVC x64), CMake 3.23+
 * NVIDIA driver R580 or newer
@@ -310,7 +312,7 @@ Switching RIFE off and on during a build joins the running build.
 | Backend | What it is | Precision |
 |---|---|---|
 | TensorRT (preferred) | Engine built on your GPU from the ONNX for the exact padded capture size; `enqueueV3` on a CUDA stream. | From the export (FP16 recommended, FP32 for reference) |
-| CUDA (ONNX) | ONNX Runtime CUDA execution provider on the same CUDA stream with I/O bound to the same device buffers. Same model, no TensorRT. | From the export |
+| CUDA (ONNX) | ONNX Runtime CUDA execution provider on the same CUDA stream with I/O bound to the same device buffers. Same model, no TensorRT. Only in your own build with `-DONNXRUNTIME_ROOT`; the NVIDIA download is TensorRT only. | From the export |
 | Built-in 30-in-60 | The original shader block-matching interpolator (no AI). | — |
 
 RIFE never runs on the CPU. If a backend fails, the tab shows the reason and
@@ -358,12 +360,14 @@ capture resolution.
 * The 30-in-60 phase detector (`src/FramePhase.h`) is shared with the built-in
   shader interpolator, so threshold changes affect both.
 * SDR only: everything after YUV→RGB is 8-bit BGRA (see docs/ARCHITECTURE.md).
-* Not verified here: the D3D11 interop and the ONNX Runtime backend compile
-  only with the Windows SDK / ONNX Runtime headers. The RIFE C++ files were
-  syntax-checked with MinGW against the CUDA 13.2 Windows headers and
-  TensorRT 11.5 headers, and the CUDA kernels compiled with nvcc 13.2 for
-  `sm_75`, `sm_89` and `sm_120` (no register spills); MSVC has not built this
-  version yet.
+* Compiled, not run: the NVIDIA release build (`.github/workflows/release.yml`)
+  compiles all of the RIFE code, D3D11 interop included, with MSVC (Visual
+  Studio 2022) and nvcc 13.5 against TensorRT 11.5, with CUDA kernels for
+  `sm_75`, `sm_86`, `sm_89` and `sm_120` (plus PTX for newer GPUs), and runs
+  the CPU-side tests; it first did so for the v1.4.0 draft. None of it has run
+  on a GPU yet.
+* The ONNX Runtime (CUDA) backend is not in the release build and has never
+  been compiled: it needs the ONNX Runtime headers (`-DONNXRUNTIME_ROOT`).
 * Audio follows the frame-pairing delay only with **Delay audio to match**
   on (section 4.1). The built-in 30-in-60 shader interpolator doesn't
   report a delay, so audio isn't delayed for it.

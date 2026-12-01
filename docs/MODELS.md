@@ -292,7 +292,7 @@ class. To see what yours really does:
    takes longer than a frame, DirectView repeats frames instead of stalling;
    pick a lighter file from `models\` in the Experimental tab (e.g.
    `rife_v4.25-lite_s1.0_fp16.onnx`).
-3. `tools/nire/benchmark.py` and docs/RIFE-FRAME-GENERATION.md section 7 time
+3. `tools/nire/benchmark.py` and docs/RIFE-FRAME-GENERATION.md section 9 time
    the models on your GPU.
 
 ## Licences
