@@ -122,6 +122,8 @@ jobs:
             'https://docs.nvidia.com/deeplearning/tensorrt/latest/reference/sla.html'
             'They are not covered by DirectView''s AGPL-3.0 licence. Copyright (c) NVIDIA Corporation.'
           ) | Set-Content -Encoding utf8 "$name\TensorRT-NOTICE.txt"
+          python .github\scripts\check-package-links.py $name
+          if ($LASTEXITCODE -ne 0) { throw "$name has README/docs links to files it doesn't contain" }
           Compress-Archive -Path $name -DestinationPath "$name.zip" -CompressionLevel Optimal
           $size = (Get-Item "$name.zip").Length
           Write-Host "$name.zip: $([math]::Round($size/1MB)) MB"
@@ -142,6 +144,9 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - name: Configure
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Build
@@ -158,9 +163,12 @@ jobs:
           $name = "PS5DirectView-$env:RELEASE_TAG-windows-x64"
           New-Item -ItemType Directory $name, "$name\docs" | Out-Null
           Copy-Item build\Release\PS5DirectView.exe, build\Release\PS5DirectView.pdb, README.md, LICENSE, FRAME-GENERATION.md $name
-          Copy-Item docs\DIAGNOSTICS.md, docs\ARCHITECTURE.md "$name\docs"
+          # All the docs, so every link in README.md works in this zip too.
+          Copy-Item docs\*.md "$name\docs"
           Copy-Item third_party\README.md "$name\THIRD_PARTY.md"
           Copy-Item test-1080p60.mp4 $name
+          python .github\scripts\check-package-links.py $name
+          if ($LASTEXITCODE -ne 0) { throw "$name has README/docs links to files it doesn't contain" }
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
       - uses: actions/upload-artifact@v7

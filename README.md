@@ -32,7 +32,7 @@ unzip it anywhere and run `PS5DirectView.exe`. Windows 10/11 x64 only.
 
 | Download | For |
 |---|---|
-| `PS5DirectView-<version>-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580+. NIRE and RIFE included, with the TensorRT runtime and the models. About 1 GB. |
+| `PS5DirectView-<version>-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580+. NIRE and RIFE included, with the TensorRT runtime and the models. About 1.2 GB. |
 | `PS5DirectView-<version>-windows-x64.zip` | Any other GPU. The same app without NIRE and RIFE. |
 
 ## What's new in this build
@@ -301,7 +301,7 @@ report to `%LOCALAPPDATA%\PS5DirectView\crashes\` and tells you where. Details i
 - No rumble, gyro or touchpad position (the touchpad button works).
 - Video is 8-bit SDR only.
 - Remote Play isn't an official API. A PS5 firmware update can break it until the bundled chiaki-ng code is
-  updated (see `third_party/README.md`).
+  updated (see `third_party/README.md`, `THIRD_PARTY.md` in the zip).
 
 ## Fair play
 
@@ -321,8 +321,8 @@ build adds the UI refresh, the Experimental tab, NIRE and the RIFE integration o
 - **RIFE**: the RIFE 4.x models and weights are from [Practical-RIFE](https://github.com/hzwer/Practical-RIFE)
   by hzwer (MIT). The IFNet module in `tools/rife/` is adapted from
   [vs-rife](https://github.com/HolyWu/vs-rife) by HolyWu (MIT). Both notices are in
-  `third_party/rife/LICENSE`. Full list of what was and wasn't used: section 8 of
-  [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).
+  `third_party/rife/LICENSE` (`docs/RIFE-LICENSE.txt` in the NVIDIA zip). Full list of what was and
+  wasn't used: section 11 of [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).
 - **Bundled models** (NVIDIA download, `models\`): RIFE weights by hzwer (MIT); upscalers from
   [OpenModelDB](https://openmodeldb.info) by Helaman (CC-BY-4.0) and zarxrax (WTFPL), converted to FP16
   ONNX; DirectView's own NIRE models, trained on Blender Foundation open films (CC-BY 3.0). Every file
