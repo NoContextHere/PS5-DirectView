@@ -12,9 +12,10 @@
 //
 // The measurement is the mean luma change (0..255) from the previous capture
 // frame, taken on an 8x8-pixel grid (one sample per 8x8 block, BT.709 luma
-// (54 R + 183 G + 19 B) >> 8 on 8-bit values). RIFE measures it in CUDA
-// (RifeSceneDiff), the built-in interpolator in a D3D11 shader (PSPhaseDiff);
-// both use the same grid and formula so the thresholds below fit both.
+// (54 R + 183 G + 19 B) >> 8 on 8-bit values). The renderer measures it in a
+// D3D11 shader (PSPhaseDiff) on the capture frame, before any upscaling, for
+// the built-in interpolator and for RIFE (IFrameGenStage::OnPhaseMeasurement).
+// RIFE's CUDA scene-cut check (RifeSceneDiff) uses the same grid and formula.
 
 #include <cstdint>
 

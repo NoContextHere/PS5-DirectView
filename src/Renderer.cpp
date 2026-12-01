@@ -385,9 +385,10 @@ struct VertexOutput {
 Texture2D<float4> current : register(t0);
 Texture2D<float4> previous : register(t1);
 
-// 30-in-60 detection (FramePhase.h): how much the picture changed since the
-// previous capture frame. Same measurement as RIFE's CUDA RifeSceneDiff: one
-// 8-bit BT.709 luma sample per 8x8 block. Each output pixel sums the 8x8
+// 30-in-60 detection (FramePhase.h), for the built-in interpolator and RIFE:
+// how much the picture changed since the previous capture frame. Same
+// measurement as RIFE's CUDA scene-cut check (RifeSceneDiff): one 8-bit
+// BT.709 luma sample per 8x8 block. Each output pixel sums the 8x8
 // samples of a 64x64 area; the CPU adds them up and divides by the count.
 int lumaByte(float3 c) {
     int3 b = int3(round(saturate(c) * 255.0));
@@ -685,6 +686,7 @@ void D3DRenderer::ResetVideo() {
     ResetBuiltinInterpolation();
     phaseDiffTarget_.Reset(); phaseDiffTexture_.Reset();
     for (auto& slot : phaseReadback_) slot = {};
+    stagePhaseHeld_ = false;
     stageOutput_ = {};
     if (upscaleStage_) upscaleStage_->Reset();
     if (frameGenStage_) frameGenStage_->Reset();
@@ -1035,10 +1037,15 @@ void D3DRenderer::Render(const VideoFrame& frame) {
     const bool builtinInterpolation = frameGeneration_ && !upscaleStage_ && !frameGenStage_;
     const auto plan = cadence_.Next(builtinInterpolation, f.fps, frame.sequence);
     builtinActive_ = plan.active;
-    if (!plan.active) DropPhaseReadbacks();
+    // A frame generation stage (RIFE) can get the same measurement, taken
+    // here on the capture frame before any upscale stage.
+    const bool stagePhase = !plan.active && frameGenStage_ && psPhaseDiff_ && frameGenStage_->WantsPhaseMeasurements();
+    if (!stagePhase) stagePhaseHeld_ = false;
+    if (!plan.active && !stagePhase) DropPhaseReadbacks();
+    const bool stageCompare = stagePhase && stagePhaseHeld_ && frame.sequence == stagePhaseSequence_ + 1;
     // Measuring needs the previous capture frame, and a midpoint needs it as
     // its first endpoint: keep a copy before the new frame overwrites it.
-    const bool compare = plan.compare && psPhaseDiff_ != nullptr;
+    const bool compare = (plan.compare || stageCompare) && psPhaseDiff_ != nullptr;
     showMidpoint_ = false;
     if (compare) {
         if (!previousRgb_) {
@@ -1068,8 +1075,12 @@ void D3DRenderer::Render(const VideoFrame& frame) {
     }
     if (plan.active) {
         cadence_.Converted(frame.sequence);
-        if (compare) MeasurePhase(frame.sequence);
+        if (compare) MeasurePhase(frame.sequence, false);
         LogPhaseChange();
+    } else if (stagePhase) {
+        if (compare) MeasurePhase(frame.sequence, true);
+        stagePhaseHeld_ = true;
+        stagePhaseSequence_ = frame.sequence;
     }
     if (plan.midpoint && compare) GenerateMidpoint();
     const LONGLONG t1 = Qpc();
@@ -1120,7 +1131,8 @@ void D3DRenderer::SetUpscaleStage(std::unique_ptr<IUpscaleStage> stage) {
 void D3DRenderer::SetFrameGenStage(std::unique_ptr<IFrameGenStage> stage) {
     LOG_INFO("render", "Frame generation stage %s", stage ? "attached (RIFE)" : frameGenStage_ ? "detached" : "none");
     frameGenStage_ = std::move(stage);
-    ResetBuiltinInterpolation();
+    ResetBuiltinInterpolation(); // also drops measurements meant for the previous stage
+    stagePhaseHeld_ = false;
     if (frameGenStage_) UpdateDisplayRefresh(true);
 }
 
@@ -1177,10 +1189,12 @@ void D3DRenderer::DropPhaseReadbacks() {
 }
 
 // Mean luma change from the previous capture frame (now in previousRgb_) to
-// this one (rgbTexture_), for the 30-in-60 detector. The GPU sums it into a
-// tiny texture (one texel per 64x64 pixels); the copy to a staging texture is
-// read back a few frames later so the render thread never waits on the GPU.
-void D3DRenderer::MeasurePhase(std::uint64_t sequence) {
+// this one (rgbTexture_), for the 30-in-60 detector: the built-in
+// interpolator's, or the frame generation stage's (forStage). The GPU sums it
+// into a tiny texture (one texel per 64x64 pixels); the copy to a staging
+// texture is read back a few frames later so the render thread never waits on
+// the GPU.
+void D3DRenderer::MeasurePhase(std::uint64_t sequence, bool forStage) {
     const unsigned samplesW = (textureWidth_ + 7) / 8, samplesH = (textureHeight_ + 7) / 8;
     const unsigned w = (samplesW + 7) / 8, h = (samplesH + 7) / 8;
     if (!phaseDiffTexture_) {
@@ -1217,6 +1231,7 @@ void D3DRenderer::MeasurePhase(std::uint64_t sequence) {
     slot.sequence = sequence;
     slot.samples = static_cast<double>(samplesW) * samplesH;
     slot.pending = true;
+    slot.forStage = forStage;
     phaseNext_ = (phaseNext_ + 1) % kPhaseReadbacks;
 
     // Collect whatever the GPU has finished, oldest first.
@@ -1242,7 +1257,9 @@ bool D3DRenderer::ReadPhase(PhaseReadback& slot, bool wait) {
         for (UINT x = 0; x < d.Width; ++x) sum += row[x];
     }
     context_->Unmap(slot.staging.Get(), 0);
-    if (slot.samples > 0) cadence_.AddMeasurement(slot.sequence, sum / slot.samples);
+    if (slot.samples <= 0) return true;
+    if (!slot.forStage) cadence_.AddMeasurement(slot.sequence, sum / slot.samples);
+    else if (frameGenStage_) frameGenStage_->OnPhaseMeasurement(slot.sequence, sum / slot.samples);
     return true;
 }
 

@@ -30,7 +30,8 @@ main thread: OnFrameReady() ── TryConsume ──▶ D3DRenderer::Render(fram
                          keeps the previous converted frame when it will be compared
   3. CopyGpuFrame/Upload NV12 / YUY2 / BGRA into plane textures (GPU copy when MF decoded on GPU)
   4. Convert             YUV -> RGB into rgbTexture_   (BGRA8, capture resolution, SDR)
-  5. MeasurePhase        built-in: luma change vs the previous capture frame -> 30 fps detector
+  5. MeasurePhase        luma change vs the previous capture frame -> 30 fps detector
+                         (built-in interpolator, or IFrameGenStage::OnPhaseMeasurement for RIFE)
      GenerateMidpoint    built-in interpolation, only in front of new game frames
   6. IUpscaleStage       ◀── NIRE hook (experimental, null by default)
   7. IFrameGenStage      ◀── RIFE hook (experimental, null by default)
@@ -81,6 +82,11 @@ All shared types are in `src/experimental/ExperimentalStage.h`:
   every job that reads it has finished. The D3D11 device is multithread
   protected, so CUDA interop calls on the worker are safe next to the render
   thread's immediate-context work.
+- `IFrameGenStage::WantsPhaseMeasurements()` / `OnPhaseMeasurement()`:
+  while the stage asks for it, the renderer compares each capture frame with
+  the previous one (`MeasurePhase`, D3D11, before any upscale stage) and
+  reports the mean luma change a few frames later. RIFE uses it for 30-in-60
+  detection instead of running its own measurement on the worker.
 - `StageStatus`: what the UI shows (state, detail, backend, engine state,
   median / P95 / P99 ms, processed / dropped, VRAM, in/out size).
 - `StageTimer<N>`: fixed-size rolling window that computes the percentiles.
