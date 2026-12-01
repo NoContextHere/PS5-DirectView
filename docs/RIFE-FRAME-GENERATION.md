@@ -154,6 +154,31 @@ card's own USB delay. Controls still respond at the game's real frame rate.
 The RIFE card shows how long real frames wait right now ("Real frames wait ~N
 ms"). If responsiveness matters more than smoothness, turn RIFE off.
 
+### 4.1 Delay audio to match
+
+Because real frames wait, the HDMI audio passthrough would otherwise play
+ahead of the picture. **Delay audio to match** in the RIFE card (off by
+default, saved as `RifeSyncAudio`) holds the audio back by the same amount:
+
+* The delay is what the pacer reports as the real-frame wait (half an input
+  interval, plus D with Smooth pacing), only while RIFE is generating. It
+  is re-read once a second, applied in 0.5 ms steps, and changes under 2 ms
+  are ignored.
+* It rises at once, but only drops after the lower value has held for 4 s,
+  so a still scene or a short pass-through doesn't move the audio back and
+  forth. Switching the option or RIFE off removes it at once.
+* Each change is one splice in the audio stream with 3 ms fades (silence
+  inserted when the delay grows, audio cut when it shrinks), never a click
+  or a hard skip. The jitter cushion and latency ceiling of the passthrough
+  ignore the held-back part, so the delay doesn't trigger skips.
+* The audio status line shows it: "(~N ms, 16.7 ms frame-gen sync)". The
+  log has one `audio` line per change ("Frame-generation sync: audio
+  delayed by N ms").
+
+The logic lives in `src/AudioSync.h` and is covered by `AudioSyncTests`.
+It is not measured on a real card yet: check lip sync and the status line
+on your PC (section 9).
+
 ## 5. Quality features
 
 * **Keep still HUD sharp** (on by default): where the two real frames do not
@@ -297,6 +322,10 @@ Run with a real PS5 signal at your target mode and report median / P95 / P99:
    latency.
 7. HUD protection on/off on a game with a static HUD over a moving scene.
 8. GPU power, clocks and utilisation (`nvidia-smi dmon -s pucm`), and CPU use.
+9. **Lip sync** with Delay audio to match on and off: in the same 240 fps
+   recording, a clap or a muzzle flash with its sound. With it on, sound and
+   picture should line up within a few ms; listen for any click when the
+   delay changes (switching pacing moves it by the RIFE time).
 
 If the GPU time is too high: a Lite model, then flow scale 0.5, then a lower
 capture resolution.
@@ -319,7 +348,9 @@ capture resolution.
   TensorRT 11.5 headers, and the CUDA kernels compiled with nvcc 13.2 for
   `sm_75`, `sm_89` and `sm_120` (no register spills); MSVC has not built this
   version yet.
-* Audio is not delayed to match the frame-pairing delay.
+* Audio follows the frame-pairing delay only with **Delay audio to match**
+  on (section 4.1). The built-in 30-in-60 shader interpolator doesn't
+  report a delay, so audio isn't delayed for it.
 
 ## 11. What came from where (licences)
 

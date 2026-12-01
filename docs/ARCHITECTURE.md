@@ -12,7 +12,7 @@ repository's history up to v1.3.0).
 |---|---|---|
 | Main / render | `App::Run` in `src/main.cpp` | Window messages, UI, and **all** D3D11 work. Waits on the capture event with `MsgWaitForMultipleObjectsEx`. |
 | Capture | Media Foundation source reader in `src/Capture.cpp` | Reads frames from the UVC card, keeps only the newest one (`LatestFrame`), signals the frame event. |
-| Audio | `src/Audio.cpp` | HDMI audio passthrough (WASAPI). |
+| Audio | `src/Audio.cpp` | HDMI audio passthrough (WASAPI). Can hold audio back to match frame generation (`src/AudioSync.h`). |
 | Input | `src/InputManager.cpp` | Raw mouse/keyboard to controller state. |
 | Remote Play | `src/RemotePlayClient.cpp` (chiaki core) | Sends controller state to the PS5. Video from Remote Play is dropped undecoded. |
 | Log writer | `src/Log.cpp` | Drains the in-memory log ring to disk ~4x a second (below-normal priority). |
