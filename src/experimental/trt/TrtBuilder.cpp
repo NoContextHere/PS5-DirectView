@@ -1,5 +1,7 @@
 #include "TrtBuilder.h"
 
+#include "experimental/ModelCatalog.h" // modelcat::PathText
+
 #include <NvInfer.h>
 #include <NvInferVersion.h>
 #include <NvOnnxParser.h>
@@ -22,13 +24,13 @@ void WriteAll(const std::filesystem::path& path, const void* data, size_t size) 
     const auto tmp = std::filesystem::path(path).concat(".tmp");
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) throw TrtError("Could not write " + tmp.string());
+        if (!out) throw TrtError("Could not write " + modelcat::PathText(tmp));
         out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
-        if (!out) throw TrtError("Could not write " + tmp.string() + " (disk full?)");
+        if (!out) throw TrtError("Could not write " + modelcat::PathText(tmp) + " (disk full?)");
     }
     std::error_code ec;
     std::filesystem::rename(tmp, path, ec);
-    if (ec) throw TrtError("Could not replace " + path.string() + ": " + ec.message());
+    if (ec) throw TrtError("Could not replace " + modelcat::PathText(path) + ": " + ec.message());
 }
 } // namespace
 
@@ -39,7 +41,8 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
     std::unique_lock<std::mutex> buildLock(buildMutex, std::try_to_lock);
     if (!buildLock.owns_lock()) {
         if (progress) progress("Waiting for another TensorRT engine build to finish");
-        LOG_INFO("trtbuild", "Waiting for another engine build to finish before building %s", o.engine.string().c_str());
+        LOG_INFO("trtbuild", "Waiting for another engine build to finish before building %s",
+                 modelcat::PathText(o.engine).c_str());
         buildLock.lock();
     }
     const auto started = std::chrono::steady_clock::now();
@@ -51,14 +54,15 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
         if (progress) progress(s);
     };
     LOG_INFO("trtbuild", "Engine build requested: %s -> %s (workspace %zu MB, opt level %d)",
-             o.onnx.string().c_str(), o.engine.string().c_str(), o.workspaceBytes >> 20, o.optimizationLevel);
+             modelcat::PathText(o.onnx).c_str(), modelcat::PathText(o.engine).c_str(), o.workspaceBytes >> 20,
+             o.optimizationLevel);
     for (const auto& p : o.profiles)
         LOG_INFO("trtbuild", "  profile '%s' min %s opt %s max %s", p.input.c_str(), DimsToString(p.min).c_str(),
                  DimsToString(p.opt).c_str(), DimsToString(p.max).c_str());
     CudaCheck(cudaSetDevice(o.device), "cudaSetDevice");
     LogRuntimeOnce(o.device);
     const GpuInfo gpu = QueryGpu(o.device);
-    if (!std::filesystem::exists(o.onnx)) throw TrtError("ONNX model not found: " + o.onnx.string());
+    if (!std::filesystem::exists(o.onnx)) throw TrtError("ONNX model not found: " + modelcat::PathText(o.onnx));
 
     GlobalLogger().ClearErrors();
     std::unique_ptr<nvinfer1::IBuilder> builder(nvinfer1::createInferBuilder(GlobalLogger()));
@@ -66,12 +70,29 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
     std::unique_ptr<nvinfer1::INetworkDefinition> network(builder->createNetworkV2(0));
     std::unique_ptr<nvonnxparser::IParser> parser(nvonnxparser::createParser(*network, GlobalLogger()));
 
-    say("Parsing " + o.onnx.filename().string());
-    if (!parser->parseFromFile(o.onnx.string().c_str(),
-                               static_cast<int>(nvinfer1::ILogger::Severity::kWARNING))) {
+    const std::string onnxName = modelcat::PathText(o.onnx.filename());
+    say("Parsing " + onnxName);
+    // parseFromFile takes a narrow path, which on Windows only holds names in
+    // the ANSI code page. A model path outside it (e.g. under a user name in
+    // another script) is read here and parsed from memory instead.
+    std::string narrowPath;
+    try {
+        narrowPath = o.onnx.string();
+    } catch (const std::exception&) {
+        narrowPath.clear();
+    }
+    bool parsed = false;
+    if (!narrowPath.empty()) {
+        parsed = parser->parseFromFile(narrowPath.c_str(), static_cast<int>(nvinfer1::ILogger::Severity::kWARNING));
+    } else {
+        const std::vector<char> model = ReadAll(o.onnx);
+        if (model.empty()) throw TrtError("Could not read " + modelcat::PathText(o.onnx));
+        parsed = parser->parse(model.data(), model.size());
+    }
+    if (!parsed) {
         std::string why;
         for (int i = 0; i < parser->getNbErrors(); ++i) { why += parser->getError(i)->desc(); why += "\n"; }
-        throw TrtError("TensorRT could not parse " + o.onnx.filename().string() + ":\n" + why);
+        throw TrtError("TensorRT could not parse " + onnxName + ":\n" + why);
     }
 
     std::unique_ptr<nvinfer1::IBuilderConfig> config(builder->createBuilderConfig());
@@ -121,7 +142,7 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
     // The timing cache makes rebuilds on the same GPU take seconds instead of minutes.
     const auto cachePath = o.timingCache.empty() ? std::filesystem::path(o.engine).concat(".timing.cache") : o.timingCache;
     const std::vector<char> cacheBlob = ReadAll(cachePath);
-    LOG_INFO("trtbuild", "Timing cache %s: %s", cachePath.string().c_str(),
+    LOG_INFO("trtbuild", "Timing cache %s: %s", modelcat::PathText(cachePath).c_str(),
              cacheBlob.empty() ? "none yet (first build is the slow one)" : "found, rebuild should be quick");
     std::unique_ptr<nvinfer1::ITimingCache> cache(config->createTimingCache(cacheBlob.data(), cacheBlob.size()));
     if (!cache || !config->setTimingCache(*cache, /*ignoreMismatch=*/false)) {
@@ -153,9 +174,9 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
     meta.computeMajor = gpu.computeMajor;
     meta.computeMinor = gpu.computeMinor;
     meta.gpuName = gpu.name;
-    meta.source = o.onnx.string();
+    meta.source = modelcat::PathText(o.onnx);
     WriteEngineMeta(o.engine, meta);
-    say("Engine written: " + o.engine.filename().string());
+    say("Engine written: " + modelcat::PathText(o.engine.filename()));
 }
 
 } // namespace dvtrt

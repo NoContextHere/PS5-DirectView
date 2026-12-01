@@ -3,6 +3,9 @@
 #include "TrtBuilder.h"
 #include "TrtEngine.h"
 
+#include "Log.h"
+#include "experimental/ModelCatalog.h" // modelcat::PathText
+
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
@@ -44,11 +47,11 @@ std::string Sanitize(std::string s) {
     return s;
 }
 
+// %LOCALAPPDATA%\PS5DirectView\rife, from the wide-character folder the log
+// already resolved (getenv's narrow copy loses names outside the ANSI code page).
 std::filesystem::path CacheDir() {
-#ifdef _WIN32
-    if (const char* local = std::getenv("LOCALAPPDATA"))
-        return std::filesystem::path(local) / "PS5DirectView" / "rife";
-#endif
+    const std::filesystem::path data = dvlog::DataDirectory();
+    if (!data.empty()) return data / "rife";
     return std::filesystem::temp_directory_path() / "PS5DirectView" / "rife";
 }
 
@@ -144,7 +147,7 @@ std::filesystem::path EngineCachePath(const std::filesystem::path& onnx, int dev
     const auto size = std::filesystem::file_size(onnx, ec);
     // Size + timestamp: re-exporting the ONNX gives a new engine automatically.
     const auto stamp = std::filesystem::last_write_time(onnx, ec).time_since_epoch().count();
-    const std::string name = Sanitize(onnx.stem().string()) + "_" + Sanitize(gpu.name) + "_sm" +
+    const std::string name = Sanitize(modelcat::PathText(onnx.stem())) + "_" + Sanitize(gpu.name) + "_sm" +
                              std::to_string(gpu.computeMajor) + std::to_string(gpu.computeMinor) + "_trt" +
                              std::to_string(NV_TENSORRT_MAJOR) + "." + std::to_string(NV_TENSORRT_MINOR) + "_" +
                              std::to_string(size) + "_" + std::to_string(static_cast<long long>(stamp % 1000000007LL)) +

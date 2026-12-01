@@ -1,5 +1,7 @@
 #include "TrtEngine.h"
 
+#include "experimental/ModelCatalog.h" // modelcat::PathText
+
 #include <NvInfer.h>
 #include <NvInferVersion.h>
 
@@ -192,7 +194,7 @@ struct TrtEngine::Rt {
 TrtEngine::TrtEngine(const std::filesystem::path& enginePath, int device)
     : device_(device), rt_(std::make_unique<Rt>()) {
     const auto started = std::chrono::steady_clock::now();
-    LOG_INFO("trt", "Loading engine %s on CUDA device %d", enginePath.string().c_str(), device);
+    LOG_INFO("trt", "Loading engine %s on CUDA device %d", modelcat::PathText(enginePath).c_str(), device);
     CudaCheck(cudaSetDevice(device), "cudaSetDevice");
     LogRuntimeOnce(device);
     const GpuInfo gpu = QueryGpu(device);
@@ -201,7 +203,7 @@ TrtEngine::TrtEngine(const std::filesystem::path& enginePath, int device)
                        std::to_string(NV_TENSORRT_MAJOR) + " does not support it.");
 
     if (!std::filesystem::exists(enginePath))
-        throw TrtError("Engine file not found: " + enginePath.string());
+        throw TrtError("Engine file not found: " + modelcat::PathText(enginePath));
 
     EngineMeta meta;
     if (ReadEngineMeta(enginePath, meta)) {
@@ -215,7 +217,7 @@ TrtEngine::TrtEngine(const std::filesystem::path& enginePath, int device)
     }
 
     const std::vector<char> blob = ReadFile(enginePath);
-    if (blob.empty()) throw TrtError("Could not read engine file: " + enginePath.string());
+    if (blob.empty()) throw TrtError("Could not read engine file: " + modelcat::PathText(enginePath));
 
     GlobalLogger().ClearErrors();
     rt_->runtime.reset(nvinfer1::createInferRuntime(GlobalLogger()));
@@ -223,7 +225,7 @@ TrtEngine::TrtEngine(const std::filesystem::path& enginePath, int device)
     rt_->engine.reset(rt_->runtime->deserializeCudaEngine(blob.data(), blob.size()));
     if (!rt_->engine) {
         std::string why = GlobalLogger().LastError();
-        throw TrtError("TensorRT could not load " + enginePath.filename().string() +
+        throw TrtError("TensorRT could not load " + modelcat::PathText(enginePath.filename()) +
                        ". It was probably built with a different TensorRT version or GPU; rebuild it on this PC." +
                        (why.empty() ? "" : " TensorRT said: " + why));
     }
