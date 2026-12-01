@@ -20,6 +20,8 @@ fallback. Only one of the two runs at a time.
 PS5 ─HDMI─▶ capture card ─USB─▶ Media Foundation (capture thread, newest frame only)
                                    │
 main thread: D3DRenderer::Render ──┤ NV12/YUY2 → BGRA8 on the GPU (rgbTexture_)
+                                   │ 50/60/100/120 Hz capture: luma change vs the previous
+                                   │ capture frame (D3D11 PSPhaseDiff, before NIRE) → phase detector
                                    ▼
 RifeStage::OnFrame (src/experimental/rife/RifeStage.cpp)
   map rgbTexture_, previous frame, output texture into CUDA   (D3D11 interop, no CPU copy)
@@ -33,9 +35,13 @@ RifeStage::OnFrame (src/experimental/rife/RifeStage.cpp)
 D3DRenderer::Present: letterbox, sharpen / FSR 1, Direct2D UI, swap chain
 ```
 
-Frame data never leaves the GPU. The only CPU readback is one 8-byte number
-(the scene-difference sum, plus one more per frame on a 60/120 Hz capture for
-the phase detector).
+Frame data never leaves the GPU. The only CPU readbacks are one 8-byte number
+per generated frame (the scene-difference sum) and, on a 50/60/100/120 Hz
+capture, the renderer's tiny phase measurement (one float per 64x64 pixels,
+read a few frames later without waiting). The phase is measured on the
+capture frame before NIRE, so the RIFE worker only ever runs interpolation
+jobs and a NIRE frame repeated while NIRE is busy can't look like a repeated
+game frame.
 
 ## 2. Models
 
@@ -357,8 +363,9 @@ capture resolution.
   option shows 2x only.
 * The phase detector and scene-cut thresholds are starting values; tune them
   with real footage.
-* The 30-in-60 phase detector (`src/FramePhase.h`) is shared with the built-in
-  shader interpolator, so threshold changes affect both.
+* The 30-in-60 phase detector (`src/FramePhase.h`) and its measurement
+  (`D3DRenderer::MeasurePhase`) are shared with the built-in shader
+  interpolator, so threshold changes affect both.
 * SDR only: everything after YUV→RGB is 8-bit BGRA (see docs/ARCHITECTURE.md).
 * Compiled, not run: the NVIDIA release build (`.github/workflows/release.yml`)
   compiles all of the RIFE code, D3D11 interop included, with MSVC (Visual
