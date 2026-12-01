@@ -2,22 +2,26 @@
 
 The first full release of this build: a reworked settings UI, the
 **Experimental** tab with the **RIFE** frame generator and the **NIRE**
-upscaler, ready-to-use models for both, picked for your GPU, plus logs and crash
-reports. DirectView is now Windows-only.
+upscaler, ready-to-use models for both, picked for your GPU, a one-click GPU
+self-check, plus logs and crash reports. DirectView is now Windows-only.
+
+The two earlier test builds are kept as pre-releases: **v0.8.0** (published
+as v1.4.0-test.1) and **v0.9.0** (the first v1.4.0 candidate).
 
 > **Please read before trying NIRE or RIFE.** Both are compiled with CUDA 13.5
 > and TensorRT 11.5 and pass their CPU-side tests, but **neither has ever run on
 > a real NVIDIA GPU**: the build machines have none. There are no speed or
 > latency measurements yet. Both start switched off every time, and if one can't
 > start, the Experimental tab says why and switches it off again. The log
-> (F9) records what happened. If you try them, a log of the run is the most
-> useful bug report there is.
+> (F9) records what happened. The quickest first test is
+> `PS5DirectView-SelfCheck.exe` (below): its report, or a log of the run, is the
+> most useful bug report there is.
 
 ## Downloads
 
 | File | For |
 |---|---|
-| `PS5DirectView-v1.4.0-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580 or newer. Everything is included: NIRE + RIFE, the TensorRT 11.5 runtime and the models. Unzip and run. |
+| `PS5DirectView-v1.4.0-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580 or newer. Everything is included: NIRE + RIFE, the TensorRT 11.5 runtime, the models and the GPU self-check. Unzip and run. |
 | `PS5DirectView-v1.4.0-windows-x64.zip` | Any other PC. The same app without NIRE and RIFE (the Experimental tab says so). Small and no GPU requirements. |
 
 Each zip has a `.sha256` file next to it. Windows 10 or 11, x64.
@@ -25,6 +29,14 @@ Each zip has a `.sha256` file next to it. Windows 10 or 11, x64.
 The first time NIRE or RIFE runs a model at a capture size, TensorRT builds an
 engine for your GPU, which can take a few minutes. It happens once: the engine
 is cached under `%LOCALAPPDATA%\PS5DirectView` and reused after that.
+
+**Check your GPU in one step.** Double-click `PS5DirectView-SelfCheck.exe` in
+the NVIDIA download (no PS5 or capture card needed). It builds the engines for
+your card's default NIRE and RIFE models, so the app starts them at once
+afterwards, checks their output, times them against the 30 and 60 fps budgets
+and saves a report to
+`%LOCALAPPDATA%\PS5DirectView\selfcheck\GPU-SelfCheck-<date>_<time>.txt`. The
+first run takes roughly 5 to 15 minutes (docs/GPU-SELF-CHECK.md).
 
 ## What's new since v1.3.0
 
@@ -37,6 +49,12 @@ is cached under `%LOCALAPPDATA%\PS5DirectView` and reused after that.
 - Detects which frames of a 60 Hz signal are new on a 30 fps game, paces the
   output evenly ("Smooth") or as early as possible ("Low latency"), keeps still
   HUD and text from the real frames, and shows the real frame on scene cuts.
+- RIFE runs on its own GPU worker thread, so the render thread never waits
+  for it. If a generated frame isn't ready in time, the real frame goes out
+  without it: a slow GPU costs generated frames, never extra delay.
+- Optional **Delay audio to match** (RIFE card, off by default) holds the
+  HDMI audio back by exactly as long as RIFE holds the picture, so sound
+  stays in sync. It follows the delay smoothly while RIFE runs.
 
 **NIRE upscaler** (Experimental tab)
 - Upscales the capture to 4K with a small network in TensorRT.
@@ -63,7 +81,15 @@ is cached under `%LOCALAPPDATA%\PS5DirectView` and reused after that.
   model is included only as a training config (`tools/models/configs`): it is
   too slow to train without a GPU.
 
+**GPU self-check** (NVIDIA download)
+- `PS5DirectView-SelfCheck.exe` builds, checks and times the default NIRE and
+  RIFE models on your GPU and writes a report (see Downloads above).
+
 **Everything else**
+- The shader-based 30-in-60 interpolator (F7) now finds 30 fps games in a
+  60 Hz signal on its own: it generates frames only while the game really runs
+  at 30, and passes 60 fps games, a 60 fps HUD and still pictures through
+  untouched. The Experimental tab shows what it is doing.
 - Settings split into Video & audio, Controller and Experimental tabs, FPS and
   latency pills in the top bar, a clearer performance overlay (H) and a
   "no signal" screen that says which step is missing.
@@ -71,7 +97,10 @@ is cached under `%LOCALAPPDATA%\PS5DirectView` and reused after that.
 - Session logs, crash dumps and hang reports in `%LOCALAPPDATA%\PS5DirectView`
   (F9 opens the folder, Ctrl+F9 turns on verbose logging).
 - The Experimental tab only offers what your build can run.
-- A full clean-up of dead and duplicated code.
+- A full clean-up of dead and duplicated code, including one shared UTF-8
+  converter and one shared JSON reader instead of several copies (model files
+  are now read more strictly, with a clear reason when one is wrong).
+- Both downloads include every guide in `docs\`.
 - **Windows only.** The macOS port could not be built or tested any more and
   has been removed. v1.3.0 is the last version of this build with it; the
   original DirectView by babymonie still has its own macOS port.
@@ -80,13 +109,14 @@ is cached under `%LOCALAPPDATA%\PS5DirectView` and reused after that.
 
 - RIFE adds delay: about 16.7 ms on a 30 fps game, on top of the capture card.
   Controls still respond at the game's own frame rate. Leave it off when
-  responsiveness matters more than smoothness.
+  responsiveness matters more than smoothness. Turn on **Delay audio to match**
+  if the sound runs ahead of the picture.
 - Everything is SDR. Turn HDR off on the PS5.
 - Many USB capture cards deliver 1080p over USB even with a 4K signal going in.
   NIRE and RIFE work on whatever the card really sends.
 - Not built yet: temporal NIRE (NIRE-T1) and INT8 engines.
 - The shader-based 30-in-60 interpolator (F7) and FSR 1 (F6) from v1.3.0 work
-  on any GPU, as before.
+  on any GPU, as before. RIFE and F7 can't be on at the same time.
 
 ## Licences
 
