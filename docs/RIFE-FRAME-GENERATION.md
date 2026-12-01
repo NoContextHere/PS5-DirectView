@@ -340,7 +340,8 @@ capture resolution.
   way.
 * The phase detector and scene-cut thresholds are starting values; tune them
   with real footage.
-* The built-in shader interpolator still uses a fixed phase.
+* The 30-in-60 phase detector (`src/FramePhase.h`) is shared with the built-in
+  shader interpolator, so threshold changes affect both.
 * SDR only: everything after YUV→RGB is 8-bit BGRA (see docs/ARCHITECTURE.md).
 * Not verified here: the D3D11 interop and the ONNX Runtime backend compile
   only with the Windows SDK / ONNX Runtime headers. The RIFE C++ files were

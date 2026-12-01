@@ -127,7 +127,7 @@ Everything from DirectView is still here:
 - NV12 / YUY2 converted on the GPU.
 - Optional audio passthrough from the capture card to any output device.
 - Sharpening, colour range (auto / full / limited), V-Sync, FSR 1 EASU upscaling (**F6**) and the
-  shader-based 30-in-60 interpolation (**F7**). See [FRAME-GENERATION.md](FRAME-GENERATION.md).
+  shader-based 30-in-60 interpolation (**F7**), which finds 30 fps games in a 60 Hz signal on its own. See [FRAME-GENERATION.md](FRAME-GENERATION.md).
 - Overlays (stats, crosshair, PNG/JPG image) drawn into the same frame, so they add no delay.
 - Reconnects on its own if the card is unplugged or the PS5 restarts.
 

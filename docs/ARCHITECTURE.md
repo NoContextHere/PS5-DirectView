@@ -26,10 +26,12 @@ UVC card ──MF──▶ Capture thread ──LatestFrame (1 slot, newest wins
 main thread: OnFrameReady() ── TryConsume ──▶ D3DRenderer::Render(frame) │
                                                                          ▼
   1. EnsureTextures      (re)creates planes + rgbTexture_ on format change, calls ResetVideo()
-  2. cadence_.Next       built-in 30-in-60 interpolation scheduling (FrameGeneration.h)
+  2. cadence_.Next       built-in 30-in-60 interpolation scheduling (FrameGeneration.h);
+                         keeps the previous converted frame when it will be compared
   3. CopyGpuFrame/Upload NV12 / YUY2 / BGRA into plane textures (GPU copy when MF decoded on GPU)
   4. Convert             YUV -> RGB into rgbTexture_   (BGRA8, capture resolution, SDR)
-  5. GenerateMidpoint    built-in interpolation, only on Midpoint steps
+  5. MeasurePhase        built-in: luma change vs the previous capture frame -> 30 fps detector
+     GenerateMidpoint    built-in interpolation, only in front of new game frames
   6. IUpscaleStage       ◀── NIRE hook (experimental, null by default)
   7. IFrameGenStage      ◀── RIFE hook (experimental, null by default)
   8. Present             letterbox + sharpen or FSR 1 EASU (present shader) + D2D UI, then
@@ -50,7 +52,7 @@ that property (process the newest frame, never build a backlog).
 |---|---|---|
 | Sharpening | `psPresent_` shader in `Renderer.cpp` | Off / Low / Medium / High. |
 | FSR 1 EASU | `psPresent_` shader + `third_party/fsr1` | Spatial, only when the image is enlarged. F6. |
-| 30-in-60 interpolation | `FrameGeneration.h` (`FrameGenerationCadence`) + `GenerateMidpoint()` + `psMotion_` / `psMidpoint_` | Block-motion shader, no AI. Only for 30 fps content inside a 59.94/60 Hz signal. F7. Bypassed while any experimental stage is set. |
+| 30-in-60 interpolation | `FrameGeneration.h` (`FrameGenerationCadence`) + `MeasurePhase()` / `psPhaseDiff_` + `GenerateMidpoint()` + `psMotion_` / `psMidpoint_` | Block-motion shader, no AI. Detects 30 fps content inside a 59.94/60 Hz signal with the detector shared with RIFE (`FramePhase.h`); 60 fps content passes through. F7. Bypassed while any experimental stage is set. |
 | Colour range | `MakeYuvParams` | Auto / full / limited. |
 
 ## Experimental stages

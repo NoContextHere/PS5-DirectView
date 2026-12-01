@@ -72,6 +72,7 @@ struct UiInfo {
     unsigned videoWidth = 0, videoHeight = 0;
     // Experimental stages.
     StageStatus nire, rife;
+    UiStringT builtinInterpolation; // what the built-in 30-in-60 interpolator is doing ("" = off)
     bool rifeOrtBackend = false; // RIFE's optional ONNX Runtime CUDA backend is compiled in
     double audioSyncMs = 0;      // audio delay applied to match RIFE's real-frame hold
 };
