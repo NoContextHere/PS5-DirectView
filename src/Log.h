@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #ifdef _MSC_VER
   #include <sal.h>
 #endif
@@ -70,8 +71,14 @@ PathString LogDirectory();    // ...\logs
 PathString CrashDirectory();  // ...\crashes
 PathString CurrentLogPath();
 
-std::string Utf8(const std::wstring& text);
+// The one UTF-8 <-> UTF-16 conversion pair for the whole app. Invalid input
+// never throws and never comes back empty: a bad byte sequence or a lone
+// surrogate becomes U+FFFD, and if Windows can't convert at all, ASCII is
+// kept and anything else becomes U+FFFD / '?'. The length is the string's own
+// size, so embedded NULs are kept; a null pointer reads as "".
+std::string Utf8(std::wstring_view text);
 std::string Utf8(const wchar_t* text);
+std::wstring Wide(std::string_view text);
 
 } // namespace dvlog
 

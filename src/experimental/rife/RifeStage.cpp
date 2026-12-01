@@ -45,14 +45,6 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-std::wstring Widen(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    std::wstring w(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
-    return w;
-}
-
 double NowMs() { return static_cast<double>(MFGetSystemTime()) / 10000.0; } // same clock as receiveTime
 
 bool EndsWith(const std::wstring& s, const wchar_t* suffix) {
@@ -245,12 +237,12 @@ public:
     StageStatus Status() const override {
         StageStatus st;
         st.available = true;
-        st.backend = backend_ ? Widen(backend_->Name()) : L"";
+        st.backend = backend_ ? dvlog::Wide(backend_->Name()) : L"";
         std::string engine = modelLoaded_ ? rife::Describe(model_) + (isDefault_ ? " (default for this GPU)" : "") : "";
         if (!engineNote_.empty()) engine += (engine.empty() ? "" : ". ") + engineNote_;
         if (!error_.empty()) {
             st.state = StageState::Error;
-            st.detail = Widen(error_);
+            st.detail = dvlog::Wide(error_);
         } else if (build_ && !backend_) {
             st.state = StageState::Loading;
             std::string progress;
@@ -260,14 +252,14 @@ public:
             }
             const auto secs = std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::steady_clock::now() - build_->started).count();
-            st.detail = Widen("First run at " + std::to_string(buildW_) + "x" + std::to_string(buildH_) +
+            st.detail = dvlog::Wide("First run at " + std::to_string(buildW_) + "x" + std::to_string(buildH_) +
                               " on this GPU: building the TensorRT engine (" + std::to_string(secs) +
                               " s so far, usually a few minutes). Frames pass through until it is ready.");
             engine = (progress.empty() ? std::string("Building TensorRT engine") : progress) +
                      (modelLoaded_ ? ". " + rife::Describe(model_) : "");
         } else if (!fallback_.empty()) {
             st.state = StageState::Fallback;
-            st.detail = Widen(fallback_);
+            st.detail = dvlog::Wide(fallback_);
         } else if (!backend_) {
             st.state = StageState::Loading;
             st.detail = L"Waiting for the first captured frame.";
@@ -282,9 +274,9 @@ public:
             d.precision(1);
             d << pacer_.RealDelayMs() << " ms. Late " << pacer_.LateMidpoints() << ", skipped "
               << pacer_.DroppedMidpoints() << ", cuts " << sceneCuts_;
-            st.detail = Widen(d.str());
+            st.detail = dvlog::Wide(d.str());
         }
-        st.engineState = Widen(engine);
+        st.engineState = dvlog::Wide(engine);
         gpuTimes_.Percentiles(st.medianMs, st.p95Ms, st.p99Ms);
         st.processed = generated_;
         st.dropped = pacer_.LateMidpoints() + pacer_.DroppedMidpoints();
@@ -794,7 +786,7 @@ std::unique_ptr<IRifeStage> CreateRifeStage(ID3D11Device* device, const RifeSett
     try {
         return std::make_unique<RifeStageImpl>(device, settings);
     } catch (const std::exception& e) {
-        error = Widen(e.what());
+        error = dvlog::Wide(e.what());
         return nullptr;
     }
 }

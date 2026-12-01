@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -279,7 +282,45 @@ static void SidecarTests() {
         require(!ParseModelInfo(with("\"scale\": 1.0", "\"scale\": 0.7"), m).empty(), "odd flow scale refused");
         require(!ParseModelInfo(v2.substr(0, v2.size() / 2), m).empty(), "truncated JSON refused");
         require(!ParseModelInfo("not json", m).empty(), "garbage refused");
+        require(!ParseModelInfo("[1, 2]", m).empty(), "non-object refused");
+        require(ParseModelInfo(with("\"display_name\": \"RIFE 4.25 Lite\"", "\"display_name\": \"RIFE \\u00e9\""), m).empty() &&
+                m.displayName == "RIFE \xC3\xA9", "unicode escapes decode (were '?' before)");
+        require(!ParseModelInfo(with("\"timestep_input\": \"timestep\"", "\"timestep_input\": 5"), m).empty(),
+                "non-string timestep input refused");
+        require(ParseModelInfo(with("\"timestep_input\": \"timestep\",", "\"timestep_input\": null, \"timestep\": 0.5,"), m)
+                        .empty() && m.timestepInput.empty(), "null timestep input = baked t");
+        require(!ParseModelInfo(with("\"timestep_input\": \"timestep\",", "\"timestep\": \"0.5\","), m).empty(),
+                "string timestep refused");
+        require(!ParseModelInfo(with("\"pad_multiple\": 128", "\"pad_multiple\": 128.5"), m).empty(), "fractional pad refused");
+        require(!ParseModelInfo(with("\"scale\": 1.0", "\"scale\": \"1.0\""), m).empty(), "string scale refused");
+        require(!ParseModelInfo(with("\"precision\": \"fp16\"", "\"precision\": 16"), m).empty(), "numeric precision refused");
+        require(!ParseModelInfo(with("\"dynamic\": true", "\"dynamic\": false"), m).empty(),
+                "fixed-size export without its sizes refused");
+        require(ParseModelInfo(with("\"dynamic\": true", "\"dynamic\": false, \"capture\": [1920, 1080], \"padded\": [1920, 1152]"),
+                               m).empty() && !m.dynamic && m.paddedH == 1152, "format 2 fixed-size export");
+        require(!ParseModelInfo(with("\"dynamic\": true", "\"dynamic\": false, \"capture\": [1920.5, 1080], \"padded\": [1920, 1152]"),
+                                m).empty(), "fractional capture size refused");
     }
+
+    // Every sidecar in the shipped models pack loads.
+#ifdef DV_SOURCE_DIR
+    {
+        int count = 0;
+        for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(DV_SOURCE_DIR) / "models" / "rife")) {
+            const std::string name = e.path().filename().string();
+            if (name.size() < 10 || name.compare(name.size() - 10, 10, ".onnx.json") != 0) continue;
+            std::ifstream in(e.path(), std::ios::binary);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            ModelInfo m;
+            const std::string why = ParseModelInfo(ss.str(), m);
+            if (!why.empty()) std::fprintf(stderr, "%s: %s\n", name.c_str(), why.c_str());
+            require(why.empty() && m.format == 2 && m.dynamic, "shipped RIFE sidecar loads");
+            ++count;
+        }
+        require(count > 0, "found the shipped RIFE sidecars");
+    }
+#endif
 }
 
 int main() {

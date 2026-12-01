@@ -202,25 +202,12 @@ struct Manifest {
     }
 };
 
-namespace detail {
-inline std::string Str(const minijson::Value& o, const char* key) {
-    const minijson::Value* v = o.Get(key);
-    return v && v->IsString() ? v->string : std::string();
-}
-inline double Num(const minijson::Value& o, const char* key, double fallback) {
-    const minijson::Value* v = o.Get(key);
-    return v && v->IsNumber() ? v->number : fallback;
-}
-} // namespace detail
-
 inline bool ParseManifest(const std::string& text, Manifest& m, std::string& err) {
-    using detail::Num;
-    using detail::Str;
     m = Manifest{};
     minijson::Value j;
     if (!minijson::Parse(text, j, err)) return false;
     if (!j.IsObject()) { err = "the manifest is not a JSON object"; return false; }
-    m.schema = static_cast<int>(Num(j, "schema", 0));
+    minijson::ToInt(j.Get("schema"), m.schema);
     if (m.schema != 1) { err = "unsupported manifest schema " + std::to_string(m.schema) + " (expected 1)"; return false; }
     if (const minijson::Value* rules = j.Get("rules"); rules && rules->IsObject()) {
         for (const auto& [kind, list] : rules->object) {
@@ -229,8 +216,8 @@ inline bool ParseManifest(const std::string& text, Manifest& m, std::string& err
             out.clear(); // the last duplicate key wins, as in minijson::Value::Get
             for (const minijson::Value& r : list.array) {
                 Rule rule;
-                rule.file = Str(r, "file");
-                rule.maxLongSide = static_cast<int>(Num(r, "max_long_side", 0));
+                rule.file = r.StringOr("file");
+                minijson::ToInt(r.Get("max_long_side"), rule.maxLongSide);
                 if (const minijson::Value* match = r.Get("match"); match && match->IsArray())
                     for (const minijson::Value& s : match->array)
                         if (s.IsString()) rule.match.push_back(s.string);
@@ -244,7 +231,8 @@ inline bool ParseManifest(const std::string& text, Manifest& m, std::string& err
     }
     if (const minijson::Value* models = j.Get("models"); models && models->IsArray())
         for (const minijson::Value& e : models->array)
-            m.models.push_back({Str(e, "file"), Str(e, "kind"), Str(e, "name"), Str(e, "license"), Str(e, "source_url")});
+            m.models.push_back({e.StringOr("file"), e.StringOr("kind"), e.StringOr("name"), e.StringOr("license"),
+                                e.StringOr("source_url")});
     return true;
 }
 
