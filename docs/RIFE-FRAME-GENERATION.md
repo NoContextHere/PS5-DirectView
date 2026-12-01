@@ -364,7 +364,7 @@ capture resolution.
   compiles all of the RIFE code, D3D11 interop included, with MSVC (Visual
   Studio 2022) and nvcc 13.5 against TensorRT 11.5, with CUDA kernels for
   `sm_75`, `sm_86`, `sm_89` and `sm_120` (plus PTX for newer GPUs), and runs
-  the CPU-side tests; it first did so for the v1.4.0 draft. None of it has run
+  the CPU-side tests; it first did so on 30 November 2026. None of it has run
   on a GPU yet.
 * The ONNX Runtime (CUDA) backend is not in the release build and has never
   been compiled: it needs the ONNX Runtime headers (`-DONNXRUNTIME_ROOT`).
