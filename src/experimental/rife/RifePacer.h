@@ -21,6 +21,8 @@
 // instead of building up delay. A midpoint that would be ready later than
 // 90% of the half interval is dropped too.
 
+#include "../../FramePhase.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -31,44 +33,10 @@ enum class PacingMode { Smooth = 0, LowLatency = 1 };
 
 // ------------------------------------------------------------- cadence
 
-// What the 30-in-60 detector sees in a 50/60/100/120 Hz capture.
-enum class PhaseState {
-    Locking,  // not enough frames measured yet
-    Static,   // nothing is moving
-    FullRate, // every capture frame brings a new picture (60 fps game in 60 Hz)
-    HalfRate, // every other capture frame is new (30 fps game in 60 Hz)
-};
-
-// 60 Hz capture carrying 30 fps content: each game frame arrives twice.
-// Instead of guessing the phase (the built-in interpolator samples a fixed
-// parity, which after a reseed can be the duplicate and then shows the
-// midpoint *after* the real frame it leads to: backwards judder), measure
-// which capture parity brings new content. meanDiff is the mean luma change
-// (0..255) from the previous capture frame.
-class PhaseDetector {
-public:
-    void Reset() { ema_[0] = ema_[1] = 0; count_ = 0; }
-    void Add(std::uint64_t sequence, double meanDiff) {
-        double& e = ema_[sequence & 1];
-        e += 0.25 * (meanDiff - e);
-        if (count_ < 1000) ++count_;
-    }
-    PhaseState State() const {
-        if (count_ < 8) return PhaseState::Locking;
-        const double h = ema_[HighParity()], l = ema_[1 - HighParity()];
-        if (h < 0.3) return PhaseState::Static;
-        if (h < 4.0 * l + 0.2) return PhaseState::FullRate; // both parities change
-        return PhaseState::HalfRate;
-    }
-    // Parity (0/1) of the frames that carry new game frames, or -1 unless
-    // the signal is clearly half-rate (30 fps game in 60 Hz).
-    int NewContentParity() const { return State() == PhaseState::HalfRate ? HighParity() : -1; }
-
-private:
-    int HighParity() const { return ema_[1] > ema_[0] ? 1 : 0; }
-    double ema_[2]{};
-    int count_ = 0;
-};
+// 30-in-60 detection (which capture frames bring new game frames) is shared
+// with the built-in shader interpolator: see src/FramePhase.h.
+using PhaseState = FramePhaseState;
+using PhaseDetector = FramePhaseDetector;
 
 enum class CadenceKind {
     PassThrough, // no generation; CadenceDecision::why says why

@@ -1372,7 +1372,7 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
                      L"the game's own frame rate and always add some delay. Only one method runs "
                      L"at a time.", kFaint, 18);
     y = ToggleRow(y, L"Built-in 30-in-60 interpolation (F7)",
-                  L"Shader, no AI. 30 fps games inside a 60 Hz signal only", s.frameGeneration,
+                  L"Shader, no AI. Finds 30 fps games in a 60 Hz signal", s.frameGeneration,
                   [this, &s] {
                       if (s.frameGeneration) s.rife.enabled = false;
                       events_.push_back({UiCommand::PictureChanged});
@@ -1382,6 +1382,8 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
         info.nire.state != StageState::Off && info.nire.state != StageState::Error)
         y = Paragraph(y, L"Paused while NIRE is on: the built-in interpolator only works on the "
                          L"original capture image.", kWarn, 18);
+    else if (s.frameGeneration && !info.builtinInterpolation.empty())
+        y = Paragraph(y, info.builtinInterpolation, kFaint, 18);
     y = StageCard(y, L"RIFE", info.rife);
     y = ToggleRow(y, L"RIFE frame generation", L"AI in-between frames on the GPU",
                   r.enabled, [this, &s] {

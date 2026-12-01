@@ -682,6 +682,7 @@ private:
         info.videoHeight = frameHeight_;
         info.nire = NireStatus();
         info.rife = RifeStatus();
+        info.builtinInterpolation = renderer_.BuiltinInterpolationStatus();
         info.rifeOrtBackend = RifeOrtBackendAvailable();
         return info;
     }

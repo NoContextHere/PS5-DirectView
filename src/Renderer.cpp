@@ -374,6 +374,41 @@ float4 PSMidpoint(VertexOutput v) : SV_TARGET {
 
 )HLSL";
 
+// Separate source so a compile problem here only turns the 30-in-60 detection
+// off (the built-in interpolator then passes frames through) instead of
+// stopping the renderer.
+const char* kPhaseShader = R"HLSL(
+struct VertexOutput {
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+Texture2D<float4> current : register(t0);
+Texture2D<float4> previous : register(t1);
+
+// 30-in-60 detection (FramePhase.h): how much the picture changed since the
+// previous capture frame. Same measurement as RIFE's CUDA RifeSceneDiff: one
+// 8-bit BT.709 luma sample per 8x8 block. Each output pixel sums the 8x8
+// samples of a 64x64 area; the CPU adds them up and divides by the count.
+int lumaByte(float3 c) {
+    int3 b = int3(round(saturate(c) * 255.0));
+    return (b.r * 54 + b.g * 183 + b.b * 19) >> 8;
+}
+float4 PSPhaseDiff(VertexOutput v) : SV_TARGET {
+    uint w, h; current.GetDimensions(w, h);
+    int2 base = int2(v.position.xy) * 64;
+    float sum = 0;
+    [loop] for (int j = 0; j < 8; ++j) {
+        [unroll] for (int i = 0; i < 8; ++i) {
+            int2 p = base + int2(i, j) * 8;
+            if (p.x < (int)w && p.y < (int)h)
+                sum += (float)abs(lumaByte(current.Load(int3(p, 0)).rgb) - lumaByte(previous.Load(int3(p, 0)).rgb));
+        }
+    }
+    return float4(sum, 0, 0, 0);
+}
+
+)HLSL";
+
 struct YuvParams {
     float range[4];
     float coeff[4];
@@ -399,11 +434,12 @@ YuvParams MakeYuvParams(bool bt709, bool fullRange) {
     return p;
 }
 
-ComPtr<ID3DBlob> Compile(const char* entry, const char* target) {
+ComPtr<ID3DBlob> Compile(const char* entry, const char* target, const char* source = kShaders,
+                         const char* name = "DirectView.hlsl") {
     ComPtr<ID3DBlob> bytecode;
     ComPtr<ID3DBlob> errors;
     const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-    const HRESULT hr = D3DCompile(kShaders, std::strlen(kShaders), "DirectView.hlsl",
+    const HRESULT hr = D3DCompile(source, std::strlen(source), name,
                                   nullptr, nullptr, entry, target, flags, 0,
                                   &bytecode, &errors);
     if (FAILED(hr)) {
@@ -554,6 +590,17 @@ void D3DRenderer::Initialize(HWND window) {
                                         nullptr, ps.target->GetAddressOf()),
               "CreatePixelShader");
     }
+    // Optional: without it the built-in interpolator can't tell 30 from 60 fps
+    // content and passes every frame through.
+    try {
+        auto blob = Compile("PSPhaseDiff", "ps_5_0", kPhaseShader, "DirectViewPhase.hlsl");
+        Check(device_->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &psPhaseDiff_),
+              "CreatePixelShader(PSPhaseDiff)");
+    } catch (const std::exception& e) {
+        psPhaseDiff_.Reset();
+        LOG_ERROR("render", "30-in-60 detection unavailable, built-in interpolation will pass frames through: %s",
+                  e.what());
+    }
 
     D3D11_SAMPLER_DESC samplerDesc{};
     samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -635,7 +682,9 @@ void D3DRenderer::ResetVideo() {
     previousRgb_.Reset(); previousView_.Reset();
     motionTexture_.Reset(); motionView_.Reset(); motionTarget_.Reset();
     midpointTexture_.Reset(); midpointView_.Reset(); midpointTarget_.Reset();
-    cadence_.Reset(); showMidpoint_ = false;
+    ResetBuiltinInterpolation();
+    phaseDiffTarget_.Reset(); phaseDiffTexture_.Reset();
+    for (auto& slot : phaseReadback_) slot = {};
     stageOutput_ = {};
     if (upscaleStage_) upscaleStage_->Reset();
     if (frameGenStage_) frameGenStage_->Reset();
@@ -984,10 +1033,14 @@ void D3DRenderer::Render(const VideoFrame& frame) {
     EnsureTextures(f);
     // The shader interpolator only runs when no experimental stage is active.
     const bool builtinInterpolation = frameGeneration_ && !upscaleStage_ && !frameGenStage_;
-    const auto step = cadence_.Next(builtinInterpolation, f.fps, frame.sequence);
+    const auto plan = cadence_.Next(builtinInterpolation, f.fps, frame.sequence);
+    builtinActive_ = plan.active;
+    if (!plan.active) DropPhaseReadbacks();
+    // Measuring needs the previous capture frame, and a midpoint needs it as
+    // its first endpoint: keep a copy before the new frame overwrites it.
+    const bool compare = plan.compare && psPhaseDiff_ != nullptr;
     showMidpoint_ = false;
-    if (step == FrameGenerationCadence::Step::Endpoint) { Present(); return; }
-    if (step == FrameGenerationCadence::Step::Midpoint) {
+    if (compare) {
         if (!previousRgb_) {
             D3D11_TEXTURE2D_DESC desc{}; rgbTexture_->GetDesc(&desc);
             desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -1009,12 +1062,16 @@ void D3DRenderer::Render(const VideoFrame& frame) {
         if (!Upload(frame)) {
             LOG_VERBOSE("render", "Frame %llu upload failed (buffer lock/size), skipped",
                         static_cast<unsigned long long>(frame.sequence));
-            cadence_.Reset();
-            return;
+            return; // not reported to the cadence, so the next frame isn't compared across the gap
         }
         Convert(plane0View_.Get(), plane1View_.Get());
     }
-    if (step == FrameGenerationCadence::Step::Midpoint) GenerateMidpoint();
+    if (plan.active) {
+        cadence_.Converted(frame.sequence);
+        if (compare) MeasurePhase(frame.sequence);
+        LogPhaseChange();
+    }
+    if (plan.midpoint && compare) GenerateMidpoint();
     const LONGLONG t1 = Qpc();
     timings_.convertMs += QpcMs(t0, t1);
 
@@ -1057,13 +1114,13 @@ void D3DRenderer::SetUpscaleStage(std::unique_ptr<IUpscaleStage> stage) {
     LOG_INFO("render", "Upscale stage %s", stage ? "attached (NIRE)" : upscaleStage_ ? "detached" : "none");
     stageOutput_ = {};
     upscaleStage_ = std::move(stage);
-    cadence_.Reset(); showMidpoint_ = false;
+    ResetBuiltinInterpolation();
 }
 
 void D3DRenderer::SetFrameGenStage(std::unique_ptr<IFrameGenStage> stage) {
     LOG_INFO("render", "Frame generation stage %s", stage ? "attached (RIFE)" : frameGenStage_ ? "detached" : "none");
     frameGenStage_ = std::move(stage);
-    cadence_.Reset(); showMidpoint_ = false;
+    ResetBuiltinInterpolation();
     if (frameGenStage_) UpdateDisplayRefresh(true);
 }
 
@@ -1093,6 +1150,120 @@ void D3DRenderer::OnPacingTimer() {
     if (frameGenStage_)
         frameGenStage_->OnPacingTimer(context_.Get(),
                                       [this](const StageFrame& f) { PresentFrame(f); });
+}
+
+void D3DRenderer::SetFrameGeneration(bool enabled) {
+    if (frameGeneration_ == enabled) return;
+    frameGeneration_ = enabled;
+    ResetBuiltinInterpolation();
+}
+
+void D3DRenderer::ResetBuiltinInterpolation() {
+    cadence_.Reset();
+    showMidpoint_ = false;
+    builtinActive_ = false;
+    loggedPhase_ = -1;
+    DropPhaseReadbacks();
+}
+
+void D3DRenderer::DropPhaseReadbacks() {
+    for (auto& slot : phaseReadback_) slot.pending = false;
+}
+
+// Mean luma change from the previous capture frame (now in previousRgb_) to
+// this one (rgbTexture_), for the 30-in-60 detector. The GPU sums it into a
+// tiny texture (one texel per 64x64 pixels); the copy to a staging texture is
+// read back a few frames later so the render thread never waits on the GPU.
+void D3DRenderer::MeasurePhase(std::uint64_t sequence) {
+    const unsigned samplesW = (textureWidth_ + 7) / 8, samplesH = (textureHeight_ + 7) / 8;
+    const unsigned w = (samplesW + 7) / 8, h = (samplesH + 7) / 8;
+    if (!phaseDiffTexture_) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R32_FLOAT; d.SampleDesc.Count = 1;
+        d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_RENDER_TARGET;
+        Check(device_->CreateTexture2D(&d, nullptr, &phaseDiffTexture_), "Phase diff texture");
+        Check(device_->CreateRenderTargetView(phaseDiffTexture_.Get(), nullptr, &phaseDiffTarget_), "Phase diff RTV");
+        d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        for (auto& slot : phaseReadback_) {
+            slot = {};
+            Check(device_->CreateTexture2D(&d, nullptr, &slot.staging), "Phase diff readback");
+        }
+        phaseNext_ = 0;
+    }
+    PhaseReadback& slot = phaseReadback_[phaseNext_];
+    if (slot.pending) ReadPhase(slot, true); // four frames old: long finished
+
+    context_->ClearState();
+    ID3D11RenderTargetView* target = phaseDiffTarget_.Get();
+    context_->OMSetRenderTargets(1, &target, nullptr);
+    D3D11_VIEWPORT vp{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
+    context_->RSSetViewports(1, &vp);
+    context_->IASetInputLayout(nullptr);
+    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context_->VSSetShader(vertexShader_.Get(), nullptr, 0);
+    context_->PSSetShader(psPhaseDiff_.Get(), nullptr, 0);
+    ID3D11ShaderResourceView* views[] = {rgbView_.Get(), previousView_.Get()};
+    context_->PSSetShaderResources(0, 2, views);
+    context_->Draw(3, 0);
+    context_->OMSetRenderTargets(0, nullptr, nullptr);
+    context_->CopyResource(slot.staging.Get(), phaseDiffTexture_.Get());
+    slot.sequence = sequence;
+    slot.samples = static_cast<double>(samplesW) * samplesH;
+    slot.pending = true;
+    phaseNext_ = (phaseNext_ + 1) % kPhaseReadbacks;
+
+    // Collect whatever the GPU has finished, oldest first.
+    for (int k = 0; k < kPhaseReadbacks; ++k) {
+        PhaseReadback& older = phaseReadback_[(phaseNext_ + k) % kPhaseReadbacks];
+        if (older.pending && !ReadPhase(older, false)) break; // newer ones aren't done either
+    }
+}
+
+// Returns false while the GPU is still working on it (only when !wait).
+bool D3DRenderer::ReadPhase(PhaseReadback& slot, bool wait) {
+    D3D11_MAPPED_SUBRESOURCE m{};
+    const HRESULT hr = context_->Map(slot.staging.Get(), 0, D3D11_MAP_READ,
+                                     wait ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+    if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return false;
+    slot.pending = false;
+    if (FAILED(hr)) return true; // skip this measurement
+    D3D11_TEXTURE2D_DESC d{};
+    slot.staging->GetDesc(&d);
+    double sum = 0;
+    for (UINT y = 0; y < d.Height; ++y) {
+        const auto* row = reinterpret_cast<const float*>(static_cast<const BYTE*>(m.pData) + y * m.RowPitch);
+        for (UINT x = 0; x < d.Width; ++x) sum += row[x];
+    }
+    context_->Unmap(slot.staging.Get(), 0);
+    if (slot.samples > 0) cadence_.AddMeasurement(slot.sequence, sum / slot.samples);
+    return true;
+}
+
+void D3DRenderer::LogPhaseChange() {
+    const int phase = static_cast<int>(cadence_.Phase());
+    if (phase == loggedPhase_) return;
+    loggedPhase_ = phase;
+    if (cadence_.Phase() == FramePhaseState::HalfRate)
+        LOG_INFO("render", "Built-in interpolation: %s, new frames on %s capture frames: generating 60 fps",
+                 FramePhaseName(cadence_.Phase()), cadence_.NewContentParity() ? "odd" : "even");
+    else
+        LOG_INFO("render", "Built-in interpolation: %s, passing frames through", FramePhaseName(cadence_.Phase()));
+}
+
+const wchar_t* D3DRenderer::BuiltinInterpolationStatus() const {
+    if (!frameGeneration_ || upscaleStage_ || frameGenStage_) return L"";
+    if (!hasImage_) return L"Waiting for video.";
+    if (psPhaseDiff_ == nullptr)
+        return L"Unavailable: the 30 fps detector failed to start (see the log). Passing frames through.";
+    if (!builtinActive_) return L"The capture isn't 59.94/60 Hz: passing frames through.";
+    switch (cadence_.Phase()) {
+    case FramePhaseState::Locking: return L"Measuring the game's frame rate\x2026";
+    case FramePhaseState::Static: return L"Nothing is moving: passing frames through.";
+    case FramePhaseState::FullRate: return L"The game runs at 60 fps: passing frames through.";
+    case FramePhaseState::HalfRate: return L"30 fps game found: generating 60 fps.";
+    }
+    return L"";
 }
 
 void D3DRenderer::GenerateMidpoint() {
