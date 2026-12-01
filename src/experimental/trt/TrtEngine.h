@@ -13,6 +13,7 @@
 // unpack kernels.
 
 #include "CudaUtil.h"
+#include "EngineMeta.h"
 
 #include <NvInferRuntime.h>
 
@@ -48,15 +49,7 @@ struct GpuInfo {
 };
 GpuInfo QueryGpu(int device);
 
-// Engines are not portable between TensorRT versions or GPU architectures.
-// The builder writes this sidecar next to every engine ("<engine>.json") so a
-// mismatch can be explained before TensorRT fails with an opaque error.
-struct EngineMeta {
-    int trtMajor = 0, trtMinor = 0, trtPatch = 0;
-    int computeMajor = 0, computeMinor = 0;
-    std::string gpuName;
-    std::string source;      // ONNX path the engine was built from
-};
+// "<engine>.json" sidecar (EngineMeta.h has the format).
 std::filesystem::path MetaPathFor(const std::filesystem::path& engine);
 bool ReadEngineMeta(const std::filesystem::path& engine, EngineMeta& out);
 void WriteEngineMeta(const std::filesystem::path& engine, const EngineMeta& meta);

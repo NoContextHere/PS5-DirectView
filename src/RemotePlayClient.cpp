@@ -34,24 +34,6 @@ namespace {
 constexpr wchar_t kPairingValue[] = L"RemotePlayPairing";
 constexpr std::uint32_t kPairingMagic = 0x31505644; // "DVP1"
 
-std::wstring Widen(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    std::wstring out(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-    return out;
-}
-
-std::string Narrow(const std::wstring& s) {
-    if (s.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0,
-                                      nullptr, nullptr);
-    std::string out(static_cast<size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n, nullptr,
-                        nullptr);
-    return out;
-}
-
 std::wstring Trim(std::wstring s) {
     const auto issp = [](wchar_t c) { return c == L' ' || c == L'\t' || c == L'\r' || c == L'\n'; };
     while (!s.empty() && issp(s.front())) s.erase(s.begin());
@@ -158,10 +140,10 @@ std::wstring QuitText(ChiakiQuitReason reason, const char* remote) {
             text = L"The Remote Play stream connection failed (UDP 9296). Check firewall/network.";
             break;
         default:
-            text = Widen(chiaki_quit_reason_string(reason));
+            text = dvlog::Wide(chiaki_quit_reason_string(reason));
             break;
     }
-    if (remote && *remote) text += L" (" + Widen(remote) + L")";
+    if (remote && *remote) text += L" (" + dvlog::Wide(remote) + L")";
     return text;
 }
 
@@ -297,8 +279,8 @@ struct RemotePlayClient::Impl {
     void PublishPairing() {
         std::lock_guard lock(statusMutex);
         status.paired = pairing.has_value();
-        status.consoleName = pairing ? Widen(pairing->name) : L"";
-        status.host = pairing ? Widen(pairing->host) : L"";
+        status.consoleName = pairing ? dvlog::Wide(pairing->name) : L"";
+        status.host = pairing ? dvlog::Wide(pairing->host) : L"";
     }
 
     // Wait on the command CV until pred, stop, or timeout. Returns false on stop.
@@ -330,10 +312,10 @@ struct RemotePlayClient::Impl {
         for (size_t i = 0; i < count; ++i) {
             const ChiakiDiscoveryHost& h = hosts[i];
             FoundConsole c;
-            c.host = Widen(h.host_addr ? h.host_addr : "");
-            c.name = Widen(h.host_name ? h.host_name : "");
-            c.id = Widen(h.host_id ? h.host_id : "");
-            c.firmware = Widen(h.system_version ? h.system_version : "");
+            c.host = dvlog::Wide(h.host_addr ? h.host_addr : "");
+            c.name = dvlog::Wide(h.host_name ? h.host_name : "");
+            c.id = dvlog::Wide(h.host_id ? h.host_id : "");
+            c.firmware = dvlog::Wide(h.system_version ? h.system_version : "");
             c.ps5 = chiaki_discovery_host_is_ps5(const_cast<ChiakiDiscoveryHost*>(&h));
             c.ready = h.state == CHIAKI_DISCOVERY_HOST_STATE_READY;
             ctx->found.push_back(std::move(c));
@@ -410,7 +392,7 @@ struct RemotePlayClient::Impl {
 
     // Finds the paired console: last IP first, then by host-id on the LAN.
     std::optional<FoundConsole> Locate(Pairing& p) {
-        const std::wstring id = Widen(p.id);
+        const std::wstring id = dvlog::Wide(p.id);
         auto matches = [&](const FoundConsole& c) { return c.ps5 && (id.empty() || c.id == id); };
         auto hasMatch = [&](const std::vector<FoundConsole>& v) {
             return std::any_of(v.begin(), v.end(), matches);
@@ -431,7 +413,7 @@ struct RemotePlayClient::Impl {
     // ---------------------------------------------------------------- pairing
     void RunPair(const std::wstring& hostIn, const std::wstring& accountIn, const std::wstring& pinIn) {
         SetState(RpState::Pairing, L"Checking the PS5\x2026");
-        const std::string host = Narrow(Trim(hostIn));
+        const std::string host = dvlog::Utf8(Trim(hostIn));
         const std::wstring account = Trim(accountIn);
         std::wstring pinText;
         for (wchar_t c : pinIn) if (c >= L'0' && c <= L'9') pinText += c;
@@ -448,7 +430,7 @@ struct RemotePlayClient::Impl {
             std::memcpy(accountId, &v, sizeof(accountId)); // little-endian, as the PS5 expects
             accountOk = v != 0;
         } else if (!account.empty()) {
-            const std::string b64 = Narrow(account);
+            const std::string b64 = dvlog::Utf8(account);
             size_t size = sizeof(accountId);
             accountOk = chiaki_base64_decode(b64.c_str(), b64.size(), accountId, &size) ==
                             CHIAKI_ERR_SUCCESS && size == sizeof(accountId);
@@ -459,7 +441,7 @@ struct RemotePlayClient::Impl {
         // The console must be awake (not in rest mode) to show a PIN and pair.
         auto found = Probe(host, 2500, [](const std::vector<FoundConsole>& v) { return !v.empty(); });
         if (found.empty())
-            return fail(L"No PS5 answered at " + Widen(host) + L". Check the IP and that the PS5 is on.");
+            return fail(L"No PS5 answered at " + dvlog::Wide(host) + L". Check the IP and that the PS5 is on.");
         const FoundConsole console = found.front();
         if (!console.ps5) return fail(L"That console isn't a PS5.");
         if (!console.ready) return fail(L"The PS5 is in rest mode. Turn it on fully to pair.");
@@ -523,8 +505,8 @@ struct RemotePlayClient::Impl {
         std::memcpy(p.morning, ctx.host.rp_key, sizeof(p.morning));
         p.host = host;
         p.name = ctx.host.server_nickname[0] ? std::string(ctx.host.server_nickname, strnlen(ctx.host.server_nickname, sizeof(ctx.host.server_nickname)))
-                                             : Narrow(console.name);
-        p.id = Narrow(console.id);
+                                             : dvlog::Utf8(console.name);
+        p.id = dvlog::Utf8(console.id);
         SecureZeroMemory(&ctx.host, sizeof(ctx.host));
         const auto blob = p.Serialize();
         const bool saved = secure_store::Save(kPairingValue, blob);
@@ -534,7 +516,7 @@ struct RemotePlayClient::Impl {
         }
         PublishPairing();
         SetState(RpState::Disconnected,
-                 saved ? L"Paired with " + Widen(p.name) + L". Connecting\x2026"
+                 saved ? L"Paired with " + dvlog::Wide(p.name) + L". Connecting\x2026"
                        : L"Paired, but saving the pairing failed (it will be lost on exit).",
                  !saved);
         std::lock_guard lock(cmdMutex);
@@ -551,7 +533,7 @@ struct RemotePlayClient::Impl {
             case CHIAKI_EVENT_QUIT:
                 self->evQuit = true;
                 self->quitReason = e->quit.reason;
-                self->quitRemote = e->quit.reason_str ? Widen(e->quit.reason_str) : L"";
+                self->quitRemote = e->quit.reason_str ? dvlog::Wide(e->quit.reason_str) : L"";
                 break;
             case CHIAKI_EVENT_LOGIN_PIN_REQUEST: self->evLoginPin = true; break;
             default: break; // rumble, LED, trigger effects: not used (no physical pad)
@@ -571,7 +553,7 @@ struct RemotePlayClient::Impl {
             return false;
         }
 
-        SetState(RpState::Searching, L"Looking for " + Widen(p->name) + L"\x2026");
+        SetState(RpState::Searching, L"Looking for " + dvlog::Wide(p->name) + L"\x2026");
         auto console = Locate(*p);
         auto cancelled = [&] {
             if (WantConnected()) return false;
@@ -584,8 +566,8 @@ struct RemotePlayClient::Impl {
                      L"network features enabled) and on the same LAN?", true);
             return true;
         }
-        if (Narrow(console->host) != p->host) { // DHCP moved it: remember the new address
-            p->host = Narrow(console->host);
+        if (dvlog::Utf8(console->host) != p->host) { // DHCP moved it: remember the new address
+            p->host = dvlog::Utf8(console->host);
             secure_store::Save(kPairingValue, p->Serialize());
             {
                 std::lock_guard lock(statusMutex);
@@ -643,14 +625,14 @@ struct RemotePlayClient::Impl {
         }
         ChiakiErrorCode err = chiaki_session_init(session.get(), &info, &log);
         if (err != CHIAKI_ERR_SUCCESS) {
-            SetState(RpState::Disconnected, L"Remote Play init failed: " + Widen(chiaki_error_string(err)), true);
+            SetState(RpState::Disconnected, L"Remote Play init failed: " + dvlog::Wide(chiaki_error_string(err)), true);
             return true;
         }
         chiaki_session_set_event_cb(session.get(), &Impl::EventCb, this);
         err = chiaki_session_start(session.get());
         if (err != CHIAKI_ERR_SUCCESS) {
             chiaki_session_fini(session.get());
-            SetState(RpState::Disconnected, L"Remote Play start failed: " + Widen(chiaki_error_string(err)), true);
+            SetState(RpState::Disconnected, L"Remote Play start failed: " + dvlog::Wide(chiaki_error_string(err)), true);
             return true;
         }
 
@@ -681,7 +663,7 @@ struct RemotePlayClient::Impl {
                 chiaki_controller_state_set_idle(&idle);
                 chiaki_session_set_controller_state(session.get(), &idle);
             }
-            SetState(RpState::Connected, L"Connected to " + Widen(p->name) + L" (input only).");
+            SetState(RpState::Connected, L"Connected to " + dvlog::Wide(p->name) + L" (input only).");
             {
                 std::unique_lock lock(cmdMutex);
                 const bool alive = WaitFor(lock, std::chrono::hours(24 * 365),
@@ -732,7 +714,7 @@ struct RemotePlayClient::Impl {
             SetState(RpState::Disconnected, L"The PS5 didn't answer the Remote Play request in time.", true);
             return true;
         }
-        SetState(RpState::Disconnected, QuitText(reason, Narrow(remote).c_str()),
+        SetState(RpState::Disconnected, QuitText(reason, dvlog::Utf8(remote).c_str()),
                  chiaki_quit_reason_is_error(reason));
         return !QuitIsFatal(reason) && reason != CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_SHUTDOWN;
     }

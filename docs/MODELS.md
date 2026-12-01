@@ -10,8 +10,9 @@ in **Experimental** always wins over the default.
 > test footage on a CPU, with the exact files that ship. Speed is not: there
 > was no GPU to time them on. The cost column (GFLOP per frame) is a guide to
 > how heavy a model is, not milliseconds. The classes are set so each model
-> has room to spare on its cards, but only your PC can confirm it: see
-> "Check it on your PC" at the end.
+> has room to spare on its cards, but only your PC can confirm it: run
+> `PS5DirectView-SelfCheck.exe` ([GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)) and
+> see "Check it on your PC" at the end.
 
 ## What your GPU gets
 
@@ -279,6 +280,11 @@ To change what ships, edit `tools/models/defaults.json` and rebuild the pack
 The defaults are a starting point that should run on every card of its
 class. To see what yours really does:
 
+0. Run `PS5DirectView-SelfCheck.exe` from the DirectView folder (double-click
+   it). It builds the engines for your card's default models, times them
+   against what DirectView needs at 30 and 60 fps, and writes a report you can
+   send back ([GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)). The engines it builds
+   are DirectView's own, so NIRE and RIFE start straight away afterwards.
 1. Leave the model field empty in **Experimental**, switch NIRE or RIFE on and
    look at the log (F9 opens `%LOCALAPPDATA%\PS5DirectView\logs`): it names
    the class and the file chosen.

@@ -30,7 +30,7 @@ RTX 2070 Super, and the full workflow from captures to a running engine.
 | Quality evaluation vs bilinear/bicubic on unseen sessions | Built (`evaluate.py`) |
 | In-app stage: CUDA/D3D11 interop, no CPU copies, at most one frame on the GPU, tiling, timings, drop count | Built (`src/experimental/nire/`) |
 | Trained weights | Shipped in the NVIDIA download (`models\nire`): NIRE small x2 (the default on light cards and on bigger captures) and NIRE base x2 (the default on medium and heavy cards), plus four ready-made upscalers from OpenModelDB to pick by hand ([MODELS.md](MODELS.md), "Extra models"). A model trained on your own game's captures can still do better. |
-| RTX 2070 Super benchmark numbers | **Not measured yet.** Needs your PC. |
+| RTX 2070 Super benchmark numbers | **Not measured yet.** Needs your PC: `PS5DirectView-SelfCheck.exe` builds and times the default models and writes a report ([GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)). |
 | NIRE-T1 (temporal) | Not built. Design notes below. |
 | INT8 | Not built. Notes below. |
 | HDR | Out of scope by decision: NIRE stays 8-bit SDR end to end, which keeps the path short. Dataset QC rejects HDR frames so they never reach training. |
