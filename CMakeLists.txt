@@ -163,6 +163,11 @@ endif()
 add_executable(RifePacingTests EXCLUDE_FROM_ALL tests/RifePacingTests.cpp)
 target_include_directories(RifePacingTests PRIVATE src)
 target_compile_features(RifePacingTests PRIVATE cxx_std_20)
+find_package(Threads REQUIRED) # RifeAsync.h's worker thread
+target_link_libraries(RifePacingTests PRIVATE Threads::Threads)
+if(PS5DV_WIN)
+  target_compile_options(RifePacingTests PRIVATE /EHsc /utf-8)
+endif()
 
 add_executable(NireTests EXCLUDE_FROM_ALL tests/NireTests.cpp)
 target_include_directories(NireTests PRIVATE src)

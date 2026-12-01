@@ -1095,6 +1095,12 @@ void D3DRenderer::OnPacingTimer() {
                                       [this](const StageFrame& f) { PresentFrame(f); });
 }
 
+void D3DRenderer::OnFrameGenWorkDone() {
+    if (frameGenStage_)
+        frameGenStage_->OnWorkDone(context_.Get(),
+                                   [this](const StageFrame& f) { PresentFrame(f); });
+}
+
 void D3DRenderer::GenerateMidpoint() {
     if (!motionTexture_) {
         auto make = [&](unsigned w, unsigned h, DXGI_FORMAT fmt,
