@@ -79,15 +79,17 @@ private:
     void Present();
     void GenerateMidpoint();
     void ResetBuiltinInterpolation();
-    // 30-in-60 detection for the built-in interpolator (FramePhase.h).
+    // 30-in-60 detection (FramePhase.h) for the built-in interpolator, or
+    // for a frame generation stage that asks for it (RIFE).
     struct PhaseReadback {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
         std::uint64_t sequence = 0;
         double samples = 0;
         bool pending = false;
+        bool forStage = false; // result goes to frameGenStage_, not cadence_
     };
     static constexpr int kPhaseReadbacks = 4;
-    void MeasurePhase(std::uint64_t sequence);
+    void MeasurePhase(std::uint64_t sequence, bool forStage);
     bool ReadPhase(PhaseReadback& slot, bool wait);
     void DropPhaseReadbacks();
     void LogPhaseChange();
@@ -98,6 +100,9 @@ private:
     int phaseNext_ = 0;
     int loggedPhase_ = -1;
     bool builtinActive_ = false;
+    // Capture frame held in rgbTexture_ for the stage's measurements.
+    std::uint64_t stagePhaseSequence_ = 0;
+    bool stagePhaseHeld_ = false;
     void UpdateDisplayRefresh(bool force);
     Microsoft::WRL::ComPtr<ID3D11Texture2D> previousRgb_, motionTexture_, midpointTexture_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousView_, motionView_, midpointView_;

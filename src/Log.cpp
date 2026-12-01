@@ -167,8 +167,8 @@ void PruneOldLogs(const fs::path& dir) {
     std::error_code ec;
     std::vector<fs::path> logs;
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
-        const auto name = entry.path().filename().string();
-        if (name.rfind("DirectView-", 0) == 0 && entry.path().extension() == ".log")
+        const auto name = entry.path().filename().wstring(); // string() throws on names outside the ANSI code page
+        if (name.rfind(L"DirectView-", 0) == 0 && entry.path().extension() == L".log")
             logs.push_back(entry.path());
     }
     if (logs.size() < static_cast<std::size_t>(kKeepLogs)) return;

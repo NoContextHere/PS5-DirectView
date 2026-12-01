@@ -18,8 +18,7 @@ int CudaDeviceForD3D11(ID3D11Device* device) {
         cudaGetLastError();
         DXGI_ADAPTER_DESC desc{};
         adapter->GetDesc(&desc);
-        std::wstring wname(desc.Description);
-        std::string name(wname.begin(), wname.end()); // adapter names are ASCII in practice
+        const std::string name = dvlog::Utf8(desc.Description);
         throw TrtError("DirectView is rendering on \"" + name +
                        "\", which is not a CUDA (NVIDIA) GPU. Set DirectView to use the NVIDIA GPU in "
                        "Windows Settings > System > Display > Graphics, then restart it.");

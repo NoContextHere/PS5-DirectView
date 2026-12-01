@@ -35,6 +35,7 @@
 #include "RifeAsync.h"
 #include "RifeBackend.h"
 #include "RifeDefaultModel.h"
+#include "experimental/ModelCatalog.h" // modelcat::PathText
 #include "RifeKernels.h"
 #include "RifeModelInfo.h"
 #include "RifePacer.h"
@@ -113,7 +114,8 @@ std::shared_ptr<BuildState> JoinOrStartBuild(const std::filesystem::path& engine
     static std::map<std::filesystem::path, std::weak_ptr<BuildState>> registry;
     std::lock_guard<std::mutex> lock(registryMutex);
     if (auto running = registry[engine].lock(); running && !running->done) {
-        LOG_INFO("rife", "Joining the engine build already running for %s", engine.filename().string().c_str());
+        LOG_INFO("rife", "Joining the engine build already running for %s",
+                 modelcat::PathText(engine.filename()).c_str());
         return running;
     }
     auto state = std::make_shared<BuildState>();
@@ -157,22 +159,19 @@ struct WorkerGpu {
     }
 };
 
+// One interpolation: the midpoint of pictures a and b, written to out.
 struct GpuJob {
-    enum class Kind { PhaseDiff, Interpolate };
-    Kind kind = Kind::PhaseDiff;
-    std::uint64_t epoch = 0;    // RifeStageImpl::epoch_ when submitted
-    std::uint64_t sequence = 0; // capture sequence of the newer frame
+    std::uint64_t epoch = 0; // RifeStageImpl::epoch_ when submitted
     rife::Backend* backend = nullptr;
-    dvtrt::RegisteredTexture *a = nullptr, *b = nullptr, *out = nullptr; // out: Interpolate only
+    dvtrt::RegisteredTexture *a = nullptr, *b = nullptr, *out = nullptr;
     int w = 0, h = 0, pw = 0, ph = 0;
     bool sceneDiff = false, protect = false;
 };
 
 struct GpuResult {
-    GpuJob::Kind kind = GpuJob::Kind::PhaseDiff;
-    std::uint64_t epoch = 0, sequence = 0;
-    double meanDiff = -1.0; // PhaseDiff: change from the previous capture frame; Interpolate: scene diff (-1 = none)
-    float gpuMs = -1.0f;    // Interpolate: pack + inference + unpack on the GPU
+    std::uint64_t epoch = 0;
+    double meanDiff = -1.0; // scene diff between the two pictures (-1 = not measured)
+    float gpuMs = -1.0f;    // pack + inference + unpack on the GPU
     std::string error;      // non-empty: the job failed
 };
 
@@ -183,25 +182,11 @@ using GpuWorker = rife::AsyncWorker<GpuJob, GpuResult>;
 // RIFE (the render thread doesn't touch these textures until the job ends).
 GpuResult RunGpuJob(WorkerGpu& g, const GpuJob& j) {
     GpuResult r;
-    r.kind = j.kind;
     r.epoch = j.epoch;
-    r.sequence = j.sequence;
     try {
-        if (!j.backend || !j.a || !j.b || (j.kind == GpuJob::Kind::Interpolate && !j.out))
-            throw dvtrt::TrtError("Internal error: incomplete RIFE GPU job.");
+        if (!j.backend || !j.a || !j.b || !j.out) throw dvtrt::TrtError("Internal error: incomplete RIFE GPU job.");
         const cudaStream_t s = j.backend->Stream();
         const double samples = static_cast<double>((j.w + 7) / 8) * ((j.h + 7) / 8);
-        if (j.kind == GpuJob::Kind::PhaseDiff) {
-            // Mean luma change for 30-in-60 phase detection: one tiny kernel
-            // plus an 8-byte readback.
-            dvtrt::MappedTextures m({j.a, j.b}, s);
-            dvtrt::CudaCheck(RifeSceneDiff(m.Surface(0), m.Surface(1), j.w, j.h, g.diffSum, s), "RIFE phase diff");
-            dvtrt::CudaCheck(cudaMemcpyAsync(g.diffHost, g.diffSum, sizeof(*g.diffHost), cudaMemcpyDeviceToHost, s),
-                             "RIFE phase diff readback");
-            dvtrt::CudaCheck(cudaStreamSynchronize(s), "RIFE phase diff");
-            r.meanDiff = static_cast<double>(*g.diffHost) / samples;
-            return r;
-        }
         {
             dvtrt::MappedTextures m({j.a, j.b, j.out}, s);
             dvtrt::CudaCheck(cudaEventRecord(g.begin, s), "cudaEventRecord");
@@ -363,13 +348,25 @@ public:
         displayHz_ = hz; // logged by the renderer; DecideCadence reads it every frame
     }
 
+    // 30-in-60 detection: the renderer measures each capture frame against
+    // the previous one in D3D11, before NIRE, so no phase work sits in the
+    // worker's queue in front of a midpoint. The renderer drops measurements
+    // still in flight when it resets the stage.
+    bool WantsPhaseMeasurements() const override {
+        return error_.empty() && rife::NeedsPhaseDetection(captureFps_);
+    }
+    void OnPhaseMeasurement(std::uint64_t sequence, double meanDiff) override {
+        if (rife::NeedsPhaseDetection(captureFps_) && std::isfinite(meanDiff) && meanDiff >= 0)
+            phase_.Add(sequence, meanDiff);
+    }
+
     void Reset() override {
         // Capture restarted or the renderer's textures were recreated: drop
         // the copies and history once the worker is done with them.
         StopPacing();
         WaitForWorker();
         ReleaseInterop();
-        ++epoch_; // phase results still in flight belong to the old signal
+        ++epoch_; // results still in flight belong to the old signal
         pacer_.Reset();
         phase_.Reset();
         captureFps_ = 0;
@@ -447,7 +444,6 @@ private:
     // Inputs: the newest picture (next pair's first input) + the one being
     // written + one that a still-running job may read.
     static constexpr int kInputSlots = 3;
-    static constexpr int kPhaseSlots = 3;
 
     rife::PacerConfig PacerFromSettings() const {
         rife::PacerConfig c;
@@ -463,20 +459,20 @@ private:
             throw dvtrt::TrtError("Select the .onnx export, not a prebuilt engine. DirectView builds the "
                                   "TensorRT engine for this GPU and caches it.");
         const std::filesystem::path onnx(path);
-        if (!std::filesystem::exists(onnx)) throw dvtrt::TrtError("Model file not found: " + onnx.string());
+        if (!std::filesystem::exists(onnx)) throw dvtrt::TrtError("Model file not found: " + modelcat::PathText(onnx));
         const auto sidecar = std::filesystem::path(onnx).concat(".json");
         if (!std::filesystem::exists(sidecar))
-            throw dvtrt::TrtError("Missing " + sidecar.filename().string() +
+            throw dvtrt::TrtError("Missing " + modelcat::PathText(sidecar.filename()) +
                                   " next to the model. Re-export it with tools/rife/export_onnx.py.");
         rife::ModelInfo info;
         const std::string why = rife::ParseModelInfo(ReadText(sidecar), info);
-        if (!why.empty()) throw dvtrt::TrtError("Can't use " + onnx.filename().string() + ": " + why + ".");
+        if (!why.empty()) throw dvtrt::TrtError("Can't use " + modelcat::PathText(onnx.filename()) + ": " + why + ".");
         model_ = info;
         modelPath_ = path;
         isDefault_ = isDefault;
         modelLoaded_ = true;
         LOG_INFO("rife", "Model %s%s: %s (id %s, format %d, %s, timestep %s, pad multiple %d)",
-                 onnx.string().c_str(), isDefault ? " (default)" : "", rife::Describe(model_).c_str(),
+                 modelcat::PathText(onnx).c_str(), isDefault ? " (default)" : "", rife::Describe(model_).c_str(),
                  model_.model.c_str(), model_.format, model_.dynamic ? "any capture size" : "fixed size",
                  model_.timestepInput.empty() ? "baked 0.5" : model_.timestepInput.c_str(), model_.padMultiple);
     }
@@ -538,7 +534,8 @@ private:
                 auto bad = enginePath_;
                 bad += ".bad";
                 std::filesystem::rename(enginePath_, bad, ec);
-                LOG_WARN("rife", "Cached engine %s did not load (%s); rebuilding it", enginePath_.filename().string().c_str(),
+                LOG_WARN("rife", "Cached engine %s did not load (%s); rebuilding it",
+                         modelcat::PathText(enginePath_.filename()).c_str(),
                          e.what());
             }
         }
@@ -557,7 +554,8 @@ private:
         const auto engine = enginePath_;
         const int device = cudaDevice_;
         const rife::ModelInfo model = model_;
-        LOG_INFO("rife", "No cached engine for %dx%d: building %s", pw, ph, engine.filename().string().c_str());
+        LOG_INFO("rife", "No cached engine for %dx%d: building %s", pw, ph,
+                 modelcat::PathText(engine.filename()).c_str());
         build_ = JoinOrStartBuild(engine, [onnx, engine, device, model, pw, ph](std::shared_ptr<BuildState> state) {
             std::thread([state, onnx, engine, device, model, pw, ph] {
                 try {
@@ -684,14 +682,13 @@ private:
             (void)s.tex.Detach();
         };
         for (auto& s : input_) leak(s);
-        for (auto& s : phaseTex_) leak(s);
         leak(out_);
         leak(display_);
         (void)backend_.release();
         backendW_ = backendH_ = 0;
         texW_ = texH_ = 0;
         havePrev_ = false;
-        prevInput_ = lastPhase_ = -1;
+        prevInput_ = -1;
         interpJob_ = wantedJob_ = 0;
     }
 
@@ -702,16 +699,11 @@ private:
         GpuWorker::Done done;
         while (worker_->Poll(done)) {
             const GpuResult& r = done.result;
-            const bool interp = r.kind == GpuJob::Kind::Interpolate;
-            if (interp && done.id == interpJob_) interpJob_ = 0;
-            const bool wanted = interp && done.id == wantedJob_;
+            if (done.id == interpJob_) interpJob_ = 0;
+            const bool wanted = done.id == wantedJob_;
             if (wanted) wantedJob_ = 0;
             if (!r.error.empty()) {
                 Fail(r.error);
-                continue;
-            }
-            if (!interp) {
-                if (r.epoch == epoch_ && r.meanDiff >= 0) phase_.Add(r.sequence, r.meanDiff);
                 continue;
             }
             if (r.gpuMs >= 0) {
@@ -776,13 +768,11 @@ private:
             if (cuda) s.reg = std::make_unique<dvtrt::RegisteredTexture>(s.tex.Get(), access);
         };
         for (auto& s : input_) make(s, true, dvtrt::RegisteredTexture::Access::ReadOnly);
-        for (auto& s : phaseTex_) make(s, true, dvtrt::RegisteredTexture::Access::ReadOnly);
         make(out_, true, dvtrt::RegisteredTexture::Access::WriteDiscard);
         make(display_, false, dvtrt::RegisteredTexture::Access::ReadOnly); // D3D11 only: never mapped
         texW_ = f.width; texH_ = f.height;
         // Every job has finished: all slots are free.
         inputUse_.Resize(kInputSlots);
-        phaseUse_.Resize(kPhaseSlots);
         outUse_.Resize(1);
         return true;
     }
@@ -795,44 +785,15 @@ private:
             s.tex.Reset();
         };
         for (auto& s : input_) release(s);
-        for (auto& s : phaseTex_) release(s);
         release(out_);
         release(display_);
         texW_ = texH_ = 0;
         havePrev_ = false;
-        prevInput_ = lastPhase_ = -1;
+        prevInput_ = -1;
     }
 
     StageFrame DisplayFrame() const { return {display_.tex.Get(), display_.srv.Get(), texW_, texH_, displaySequence_, 0}; }
     StageFrame OutFrame() const { return {out_.tex.Get(), out_.srv.Get(), texW_, texH_, displaySequence_, 0}; }
-
-    // Copies this capture frame for 30-in-60 phase detection and queues the
-    // comparison with the previous one. The result arrives a little later
-    // (Drain); the detector averages over many frames, so that is fine.
-    void QueuePhaseDiff(ID3D11DeviceContext* ctx, const StageFrame& c) {
-        const int slot = phaseUse_.Pick(CompletedJob(), lastPhase_);
-        if (slot < 0) { // the GPU is behind: skip one measurement
-            lastPhase_ = -1;
-            return;
-        }
-        ctx->CopyResource(phaseTex_[slot].tex.Get(), c.texture);
-        if (lastPhase_ >= 0 && c.sequence == lastPhaseSequence_ + 1) {
-            GpuJob j;
-            j.kind = GpuJob::Kind::PhaseDiff;
-            j.epoch = epoch_;
-            j.sequence = c.sequence;
-            j.backend = backend_.get();
-            j.a = phaseTex_[lastPhase_].reg.get();
-            j.b = phaseTex_[slot].reg.get();
-            j.w = static_cast<int>(texW_);
-            j.h = static_cast<int>(texH_);
-            const auto id = Submit(ctx, j);
-            phaseUse_.Use(lastPhase_, id);
-            phaseUse_.Use(slot, id);
-        }
-        lastPhase_ = slot;
-        lastPhaseSequence_ = c.sequence;
-    }
 
     // ------------------------------------------------------------ pacing
 
@@ -952,12 +913,7 @@ private:
     bool Process(ID3D11DeviceContext* ctx, const StageFrame& c, const StagePresentFn& present) {
         if (!EnsureTextures(c)) return false;
         UpdateCaptureRate(c);
-        if (rife::NeedsPhaseDetection(captureFps_)) {
-            QueuePhaseDiff(ctx, c);
-        } else {
-            phase_.Reset();
-            lastPhase_ = -1;
-        }
+        if (!rife::NeedsPhaseDetection(captureFps_)) phase_.Reset(); // measurements only come for 50/60/100/120 Hz
         OnCadence(rife::DecideCadence(captureFps_, phase_.State(), displayHz_));
         MaybeLogStats();
         if (cadence_.kind == rife::CadenceKind::PassThrough) {
@@ -1000,9 +956,7 @@ private:
         ctx->CopyResource(display_.tex.Get(), c.texture);
         displaySequence_ = c.sequence;
         GpuJob j;
-        j.kind = GpuJob::Kind::Interpolate;
         j.epoch = epoch_;
-        j.sequence = c.sequence;
         j.backend = backend_.get();
         j.a = input_[prev].reg.get();
         j.b = input_[slot].reg.get();
@@ -1044,18 +998,15 @@ private:
     double vramMB_ = 0;
 
     // Stage-owned textures (see the comment at the top of the file).
-    std::array<Slot, kInputSlots> input_;  // RIFE inputs (CUDA read)
-    std::array<Slot, kPhaseSlots> phaseTex_; // phase detection (CUDA read)
-    Slot out_;                              // generated frame (CUDA write, then presented)
-    Slot display_;                          // real frame waiting to be presented (D3D11 only)
-    rife::SlotTracker inputUse_, phaseUse_, outUse_;
+    std::array<Slot, kInputSlots> input_; // RIFE inputs (CUDA read)
+    Slot out_;                             // generated frame (CUDA write, then presented)
+    Slot display_;                         // real frame waiting to be presented (D3D11 only)
+    rife::SlotTracker inputUse_, outUse_;
     unsigned texW_ = 0, texH_ = 0;
     bool havePrev_ = false;
     int prevInput_ = -1;               // input slot of the newest picture
     std::uint64_t prevSequence_ = 0;   // its capture sequence
     std::uint64_t displaySequence_ = 0;
-    int lastPhase_ = -1;               // phase slot of the previous capture frame
-    std::uint64_t lastPhaseSequence_ = 0;
 
     HANDLE timer_ = nullptr;
     HANDLE workEvent_ = nullptr;

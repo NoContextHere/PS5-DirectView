@@ -38,6 +38,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -73,6 +74,7 @@ struct Options {
     int device = -1; // -1 = the GPU driving the main display
     bool pause = true;
     bool open = true;
+    bool cudaGraph = true;
 };
 
 const char* kUsage =
@@ -89,7 +91,8 @@ const char* kUsage =
     "  --size WxH       frame size for --all-models (default 1920x1080)\n"
     "  --device N       CUDA device number (default: the GPU driving the main display)\n"
     "  --no-pause       don't wait for Enter at the end\n"
-    "  --no-open        don't open the report folder at the end\n";
+    "  --no-open        don't open the report folder at the end\n"
+    "  --no-cuda-graph  launch inference with plain enqueueV3, like DIRECTVIEW_TRT_CUDA_GRAPH=0\n";
 
 std::string Narrow(const std::wstring& w) { return dvlog::Utf8(w); }
 
@@ -117,6 +120,7 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o, bool& help) {
         else if (a == L"--all-models") o.allModels = true;
         else if (a == L"--no-pause") o.pause = false;
         else if (a == L"--no-open") o.open = false;
+        else if (a == L"--no-cuda-graph") o.cudaGraph = false;
         else if (a == L"--iterations" && next(v) && ParseInt(v, 10, 100000, o.iterations)) {}
         else if (a == L"--warmup" && next(v) && ParseInt(v, 0, 10000, o.warmup)) {}
         else if (a == L"--device" && next(v) && ParseInt(v, 0, 64, o.device)) {}
@@ -392,6 +396,32 @@ void CheckOutput(const std::vector<float>& out, int outW, int outH, int inW, int
     r.sanity = o.str();
 }
 
+// DirectView replays inference as a CUDA graph from the second run on
+// (dvtrt::TrtEngine). `plain` is the first run, `replay` the same input run
+// again: they have to match. Adds a note, or fails the output check.
+void CheckReplay(const std::vector<float>& plain, const std::vector<float>& replay, const std::string& mode,
+                 selfcheck::Result& r) {
+    if (mode.empty()) return; // not TensorRT
+    r.notes.push_back("inference launch: " + mode);
+    if (mode != "CUDA graph") return;
+    double maxDiff = 0;
+    size_t bad = plain.size() == replay.size() ? 0 : 1;
+    for (size_t i = 0; !bad && i < plain.size(); ++i) {
+        const double d = std::fabs(static_cast<double>(plain[i]) - replay[i]);
+        if (!std::isfinite(d)) ++bad;
+        else maxDiff = std::max(maxDiff, d);
+    }
+    if (!bad && maxDiff * 255.0 <= 0.5) {
+        r.notes.push_back("CUDA graph replay gives the same picture as the plain run (max difference " +
+                          Fixed(maxDiff * 255.0, 3) + "/255)");
+        return;
+    }
+    r.sanityOk = false;
+    r.sanity += "; the CUDA graph replay differs from the plain run (" +
+                (bad ? std::string("NaN/Inf or size mismatch") : "max " + Fixed(maxDiff * 255.0, 2) + "/255") +
+                "): please report this, and run DirectView with DIRECTVIEW_TRT_CUDA_GRAPH=0 meanwhile";
+}
+
 // ------------------------------------------------------------------ timing
 
 // Times `enqueue` on `stream`: warm-up runs, then one run at a time (start
@@ -523,11 +553,17 @@ void RunNire(const selfcheck::Case& c, const Gpu& gpu, const Options& opt, selfc
     void* outBuf = eng->TensorBuffer(out.name);
     const auto input = MakeTensor(w, h, halfIn, info.InScale(), info.InBias());
     dvtrt::CudaCheck(cudaMemcpyAsync(inBuf, input.data(), input.size(), cudaMemcpyHostToDevice, eng->Stream()), "upload");
+    const size_t outElements = size_t(3) * r.outW * r.outH;
     eng->Enqueue();
-    std::vector<float> result = Download(outBuf, size_t(3) * r.outW * r.outH, halfOut, eng->Stream());
+    std::vector<float> result = Download(outBuf, outElements, halfOut, eng->Stream());
     for (float& v : result) v = v * info.OutScale() + info.OutBias();
     CheckOutput(result, r.outW, r.outH, w, h, r);
+    eng->Enqueue(); // same input again: a CUDA graph replay from here on
+    std::vector<float> replay = Download(outBuf, outElements, halfOut, eng->Stream());
+    for (float& v : replay) v = v * info.OutScale() + info.OutBias();
+    CheckReplay(result, replay, eng->LaunchMode(), r);
     result = {};
+    replay = {};
     if (freeBefore >= 0) r.vramMB = std::max(0.0, freeBefore - FreeVramMB());
 
     TimeRuns([&] { eng->Enqueue(); }, eng->Stream(), opt, r, [&] { r.gpuState = gpu.nvml ? gpu.nvml->State() : ""; });
@@ -594,7 +630,11 @@ void RunRife(const selfcheck::Case& c, const Gpu& gpu, const Options& opt, selfc
     std::vector<float> mid = Download(backend->Output(), size_t(3) * pw * ph, half, stream);
     CheckOutput(mid, pw, ph, pw, ph, r);
     r.sanity = "two identical frames in: " + r.sanity;
+    backend->Enqueue(); // same inputs again: a CUDA graph replay from here on
+    std::vector<float> replay = Download(backend->Output(), size_t(3) * pw * ph, half, stream);
+    CheckReplay(mid, replay, backend->LaunchMode(), r);
     mid = {};
+    replay = {};
     if (freeBefore >= 0) r.vramMB = std::max(0.0, freeBefore - FreeVramMB());
 
     // Time it on a moving pair (the second frame shifted 12 pixels).
@@ -728,6 +768,12 @@ int Run(const Options& opt) {
     }
     env("Runs per test", std::to_string(opt.warmup) + " warm-up + " + std::to_string(opt.iterations) + " timed" +
                              (opt.rebuild ? ", engines rebuilt (--rebuild)" : ""));
+    {
+        const char* graphEnv = std::getenv("DIRECTVIEW_TRT_CUDA_GRAPH");
+        env("Inference launch", opt.cudaGraph ? std::string("CUDA graph replay, like DirectView") +
+                                                    (graphEnv ? std::string(" (DIRECTVIEW_TRT_CUDA_GRAPH=") + graphEnv + ")" : "")
+                                              : "plain enqueueV3 (--no-cuda-graph)");
+    }
     if (!fatal.empty()) rep.warnings.push_back(fatal);
 
     // Run every test; a failure is recorded and the next one still runs.
@@ -809,6 +855,8 @@ int wmain(int argc, wchar_t** argv) {
         std::fputs(kUsage, stdout);
         return 0;
     }
+    // TrtEngine reads this when each engine loads.
+    if (!opt.cudaGraph) _putenv_s("DIRECTVIEW_TRT_CUDA_GRAPH", "0");
     dvlog::Init(false);
     LOG_INFO("selfcheck", "GPU self-check %s started", PS5DV_VERSION);
     int code = 3;

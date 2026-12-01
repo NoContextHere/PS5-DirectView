@@ -1,5 +1,6 @@
 #include "Audio.h"
 #include "AudioSync.h"
+#include "Log.h"
 
 #include <initguid.h>
 #include <audioclient.h>
@@ -426,6 +427,12 @@ void AudioPassthrough::Worker(std::wstring videoLink) {
             swprintf_s(text, L"Audio: %hs failed (0x%08lX), retrying", e.what(),
                        static_cast<unsigned long>(e.hr));
             SetStatus(text);
+            WaitForSingleObject(stopEvent_, 1000);
+        } catch (const std::exception& e) {
+            // Anything else (e.g. out of memory) ends this pass, not the app:
+            // an exception leaving this thread would terminate the process.
+            LOG_ERROR("audio", "Audio pass failed: %s", e.what());
+            SetStatus(L"Audio: " + dvlog::Wide(e.what()) + L", retrying");
             WaitForSingleObject(stopEvent_, 1000);
         }
     }

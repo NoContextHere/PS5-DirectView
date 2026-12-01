@@ -97,6 +97,35 @@ int main(int argc,char**) {
         check(sixty.BuiltinInterpolationStatus()==std::wstring(L"The game runs at 60 fps: passing frames through."),
               "60 fps status line");
 
+        // A frame generation stage (RIFE) that asks for 30-in-60 measurements
+        // gets them from the renderer: new game frames (odd) change, repeats
+        // (even) don't, and nothing is measured across a capture gap.
+        struct PhaseStage : IFrameGenStage {
+            std::vector<std::pair<std::uint64_t,double>> got;
+            bool OnFrame(ID3D11DeviceContext*,const StageFrame&,const StagePresentFn&) override { return false; }
+            bool WantsPhaseMeasurements() const override { return true; }
+            void OnPhaseMeasurement(std::uint64_t s,double d) override { got.emplace_back(s,d); }
+            StageStatus Status() const override { return {}; }
+        };
+        auto stageOwned=std::make_unique<PhaseStage>(); PhaseStage* stage=stageOwned.get();
+        r.SetFrameGeneration(false); r.SetFrameGenStage(std::move(stageOwned));
+        for(unsigned s=101;s<=112;++s) r.Render(frame(s,shiftOf(s)));
+        r.Render(frame(115,shiftOf(115))); // gap: 113 and 114 never arrive
+        for(unsigned s=116;s<=124;++s) r.Render(frame(s,shiftOf(s)));
+        check(stage->got.size()>=12,"stage got too few phase measurements");
+        std::uint64_t lastSeq=0;
+        for(const auto& [s,d]:stage->got) {
+            check(s>lastSeq,"phase measurements out of order");
+            check(s!=101 && s!=115,"measured across a capture gap");
+            check(s%2 ? d>1.0 : d<0.05,"phase measurement does not match the content");
+            lastSeq=s;
+        }
+        printf("Stage phase measurements: %zu, last sequence %llu\n",stage->got.size(),
+               static_cast<unsigned long long>(lastSeq));
+        check(!D3DRendererTestAccess::Generated(r),"built-in interpolator ran next to a stage");
+        r.SetFrameGenStage(nullptr);
+        r.SetFrameGeneration(true);
+
         r.SetFsrUpscaling(true); r.Resize(512,256); r.Redraw();
         r.SetFrameGeneration(false); r.Render(frame(last+5,shift+16));
         check(!D3DRendererTestAccess::Generated(r),"disabled mode generated a frame");
