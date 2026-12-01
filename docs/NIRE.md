@@ -310,7 +310,12 @@ Per frame, on the render thread (`src/experimental/nire/NireStage.cpp`):
    the model file says), in the model's channel order and value range. When
    the model needs sizes in multiples of 4 or 8, the input is padded by
    repeating the edge pixels (models handle that far better than black).
-4. `enqueueV3` runs the engine (context, buffers and weights created once).
+4. The engine runs (context, buffers and weights created once). The first
+   run after a size change is a plain `enqueueV3`; from then on it is
+   captured once as a CUDA graph and replayed with a single launch, which
+   saves CPU launch work and the gaps between kernels. If the graph can't be
+   captured, the log says why and plain `enqueueV3` is used instead. Set the
+   environment variable `DIRECTVIEW_TRT_CUDA_GRAPH=0` to turn graphs off.
 5. A kernel writes the result into the output texture, cropping the padding
    and resampling to the output size if needed; unmapping orders it before the
    present pass.

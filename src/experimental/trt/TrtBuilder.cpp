@@ -124,7 +124,12 @@ void BuildEngineFromOnnx(const BuildOptions& o, const std::function<void(const s
     LOG_INFO("trtbuild", "Timing cache %s: %s", cachePath.string().c_str(),
              cacheBlob.empty() ? "none yet (first build is the slow one)" : "found, rebuild should be quick");
     std::unique_ptr<nvinfer1::ITimingCache> cache(config->createTimingCache(cacheBlob.data(), cacheBlob.size()));
-    if (cache) config->setTimingCache(*cache, /*ignoreMismatch=*/false);
+    if (!cache || !config->setTimingCache(*cache, /*ignoreMismatch=*/false)) {
+        // Damaged, or from another driver/GPU: start a fresh one, which replaces the file below.
+        if (!cacheBlob.empty()) LOG_WARN("trtbuild", "Timing cache doesn't fit this GPU/driver; starting a new one");
+        cache.reset(config->createTimingCache(nullptr, 0));
+        if (cache) config->setTimingCache(*cache, /*ignoreMismatch=*/false);
+    }
 
     say("Building TensorRT engine for " + gpu.name + " (this can take a few minutes the first time)");
     std::unique_ptr<nvinfer1::IHostMemory> plan(builder->buildSerializedNetwork(*network, *config));

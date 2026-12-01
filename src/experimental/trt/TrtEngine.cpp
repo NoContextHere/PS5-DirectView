@@ -4,6 +4,7 @@
 #include <NvInferVersion.h>
 
 #include <cstdio>
+#include <cstdlib>
 #ifdef _WIN32
   #include <windows.h>
 #endif
@@ -160,6 +161,14 @@ int64_t Volume(const nvinfer1::Dims& d) {
     for (int i = 0; i < d.nbDims; ++i) { if (d.d[i] < 0) return -1; v *= d.d[i]; }
     return v;
 }
+// DIRECTVIEW_TRT_CUDA_GRAPH=0 (or off/false/no) disables CUDA graph replay.
+bool GraphsAllowedByEnvironment() {
+    const char* v = std::getenv("DIRECTVIEW_TRT_CUDA_GRAPH");
+    if (!v) return true;
+    const std::string s(v);
+    return !(s == "0" || s == "off" || s == "OFF" || s == "false" || s == "FALSE" || s == "no" || s == "NO");
+}
+std::string CudaErrorText(cudaError_t e) { return std::string(cudaGetErrorName(e)) + " (" + cudaGetErrorString(e) + ")"; }
 std::vector<char> ReadFile(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) return {};
@@ -248,12 +257,15 @@ TrtEngine::TrtEngine(const std::filesystem::path& enginePath, int device)
         tensors_.push_back(std::move(t));
     }
     bindings_.resize(tensors_.size());
+    graphsEnabled_ = GraphsAllowedByEnvironment();
+    if (!graphsEnabled_) LOG_INFO("trt", "CUDA graph replay is off (DIRECTVIEW_TRT_CUDA_GRAPH)");
     LOG_INFO("trt", "Engine ready in %.0f ms",
              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
 }
 
 TrtEngine::~TrtEngine() {
     if (stream_.Get()) cudaStreamSynchronize(stream_.Get()); // never free memory the GPU is still using
+    DropGraph();
     bindings_.clear();
     rt_.reset();
 }
@@ -289,6 +301,7 @@ nvinfer1::Dims TrtEngine::CurrentShape(const std::string& name) const {
 }
 
 void TrtEngine::AllocateBuffers() {
+    DropGraph(); // a graph holds the old shapes and buffer addresses
     for (size_t i = 0; i < tensors_.size(); ++i) {
         const auto& t = tensors_[i];
         const auto shape = rt_->context->getTensorShape(t.name.c_str());
@@ -315,8 +328,81 @@ void* TrtEngine::TensorBuffer(const std::string& name) {
 
 void TrtEngine::Enqueue() {
     if (shapesDirty_) AllocateBuffers();
-    if (!rt_->context->enqueueV3(stream_.Get()))
+    const cudaStream_t s = stream_.Get();
+    // The first run after a shape change goes through enqueueV3 on its own:
+    // TensorRT does deferred per-shape setup there, which must not be captured.
+    if (!graph_ && warmedUp_ && graphsEnabled_ && graphFailure_.empty()) TryCaptureGraph();
+    if (graph_) {
+        const cudaError_t e = cudaGraphLaunch(graph_, s);
+        if (e == cudaSuccess) return;
+        cudaGetLastError();
+        GraphFailed("cudaGraphLaunch failed: " + CudaErrorText(e)); // this run goes through enqueueV3 below
+    }
+    if (!rt_->context->enqueueV3(s))
         throw TrtError("TensorRT inference failed to enqueue. " + GlobalLogger().LastError());
+    warmedUp_ = true;
+}
+
+// Records one enqueueV3 into a graph (nothing runs while capturing). Thread-
+// local capture mode: CUDA calls other threads make meanwhile (the other
+// stage, an engine build) are not affected.
+void TrtEngine::TryCaptureGraph() {
+    const cudaStream_t s = stream_.Get();
+    cudaError_t e = cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal);
+    if (e != cudaSuccess) {
+        cudaGetLastError();
+        GraphFailed("cudaStreamBeginCapture failed: " + CudaErrorText(e));
+        return;
+    }
+    const bool enqueued = rt_->context->enqueueV3(s);
+    cudaGraph_t graph = nullptr;
+    e = cudaStreamEndCapture(s, &graph); // always ends the capture, even after a failed enqueue
+    if (!enqueued || e != cudaSuccess || !graph) {
+        if (graph) cudaGraphDestroy(graph);
+        cudaGetLastError();
+        GraphFailed(!enqueued ? "TensorRT could not enqueue while capturing. " + GlobalLogger().LastError()
+                              : "cudaStreamEndCapture failed: " + CudaErrorText(e));
+        return;
+    }
+    size_t nodes = 0;
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphExec_t exec = nullptr;
+    e = cudaGraphInstantiate(&exec, graph, 0);
+    cudaGraphDestroy(graph);
+    if (e != cudaSuccess || !exec) {
+        cudaGetLastError();
+        GraphFailed("cudaGraphInstantiate failed: " + CudaErrorText(e));
+        return;
+    }
+    graph_ = exec;
+    LOG_INFO("trt", "Inference captured as a CUDA graph (%zu nodes): each run is now one launch", nodes);
+}
+
+void TrtEngine::DropGraph() {
+    if (graph_) {
+        // Replays already queued keep the executable graph alive until they finish.
+        cudaGraphExecDestroy(graph_);
+        graph_ = nullptr;
+    }
+    warmedUp_ = false;
+}
+
+void TrtEngine::GraphFailed(const std::string& why) {
+    DropGraph();
+    graphFailure_ = why;
+    LOG_WARN("trt", "CUDA graph replay off for this engine, using plain enqueueV3: %s", why.c_str());
+}
+
+void TrtEngine::SetGraphsEnabled(bool enabled) {
+    if (!enabled) DropGraph();
+    graphsEnabled_ = enabled;
+}
+
+std::string TrtEngine::LaunchMode() const {
+    if (graph_) return "CUDA graph";
+    if (!graphFailure_.empty()) return "enqueueV3 (CUDA graph failed: " + graphFailure_ + ")";
+    if (!graphsEnabled_) return "enqueueV3 (CUDA graph off)";
+    return "enqueueV3 (CUDA graph after the first run)";
 }
 
 int64_t TrtEngine::ActivationBytes() const { return rt_->engine->getDeviceMemorySizeV2(); }

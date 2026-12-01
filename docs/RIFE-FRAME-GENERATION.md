@@ -311,13 +311,16 @@ in `%LOCALAPPDATA%\PS5DirectView\rife\`. The cache name contains the GPU,
 compute capability, TensorRT version, the ONNX file's size and date and the
 padded size, so a
 driver/TensorRT upgrade, a new export or a new capture size builds a new one.
+All RIFE models and sizes share one TensorRT timing cache per GPU in the same
+folder, so layers already timed for another model or size aren't timed again
+and later builds are quicker.
 Switching RIFE off and on during a build joins the running build.
 
 ## 8. Backends
 
 | Backend | What it is | Precision |
 |---|---|---|
-| TensorRT (preferred) | Engine built on your GPU from the ONNX for the exact padded capture size; `enqueueV3` on a CUDA stream. | From the export (FP16 recommended, FP32 for reference) |
+| TensorRT (preferred) | Engine built on your GPU from the ONNX for the exact padded capture size; `enqueueV3` on a CUDA stream, replayed as a CUDA graph from the second run (one launch per frame; `DIRECTVIEW_TRT_CUDA_GRAPH=0` turns that off). | From the export (FP16 recommended, FP32 for reference) |
 | CUDA (ONNX) | ONNX Runtime CUDA execution provider on the same CUDA stream with I/O bound to the same device buffers. Same model, no TensorRT. Only in your own build with `-DONNXRUNTIME_ROOT`; the NVIDIA download is TensorRT only. | From the export |
 | Built-in 30-in-60 | The original shader block-matching interpolator (no AI). | — |
 
