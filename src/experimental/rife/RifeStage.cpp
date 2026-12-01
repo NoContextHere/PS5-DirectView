@@ -35,6 +35,7 @@
 #include "RifeAsync.h"
 #include "RifeBackend.h"
 #include "RifeDefaultModel.h"
+#include "experimental/ModelCatalog.h" // modelcat::PathText
 #include "RifeKernels.h"
 #include "RifeModelInfo.h"
 #include "RifePacer.h"
@@ -113,7 +114,8 @@ std::shared_ptr<BuildState> JoinOrStartBuild(const std::filesystem::path& engine
     static std::map<std::filesystem::path, std::weak_ptr<BuildState>> registry;
     std::lock_guard<std::mutex> lock(registryMutex);
     if (auto running = registry[engine].lock(); running && !running->done) {
-        LOG_INFO("rife", "Joining the engine build already running for %s", engine.filename().string().c_str());
+        LOG_INFO("rife", "Joining the engine build already running for %s",
+                 modelcat::PathText(engine.filename()).c_str());
         return running;
     }
     auto state = std::make_shared<BuildState>();
@@ -457,20 +459,20 @@ private:
             throw dvtrt::TrtError("Select the .onnx export, not a prebuilt engine. DirectView builds the "
                                   "TensorRT engine for this GPU and caches it.");
         const std::filesystem::path onnx(path);
-        if (!std::filesystem::exists(onnx)) throw dvtrt::TrtError("Model file not found: " + onnx.string());
+        if (!std::filesystem::exists(onnx)) throw dvtrt::TrtError("Model file not found: " + modelcat::PathText(onnx));
         const auto sidecar = std::filesystem::path(onnx).concat(".json");
         if (!std::filesystem::exists(sidecar))
-            throw dvtrt::TrtError("Missing " + sidecar.filename().string() +
+            throw dvtrt::TrtError("Missing " + modelcat::PathText(sidecar.filename()) +
                                   " next to the model. Re-export it with tools/rife/export_onnx.py.");
         rife::ModelInfo info;
         const std::string why = rife::ParseModelInfo(ReadText(sidecar), info);
-        if (!why.empty()) throw dvtrt::TrtError("Can't use " + onnx.filename().string() + ": " + why + ".");
+        if (!why.empty()) throw dvtrt::TrtError("Can't use " + modelcat::PathText(onnx.filename()) + ": " + why + ".");
         model_ = info;
         modelPath_ = path;
         isDefault_ = isDefault;
         modelLoaded_ = true;
         LOG_INFO("rife", "Model %s%s: %s (id %s, format %d, %s, timestep %s, pad multiple %d)",
-                 onnx.string().c_str(), isDefault ? " (default)" : "", rife::Describe(model_).c_str(),
+                 modelcat::PathText(onnx).c_str(), isDefault ? " (default)" : "", rife::Describe(model_).c_str(),
                  model_.model.c_str(), model_.format, model_.dynamic ? "any capture size" : "fixed size",
                  model_.timestepInput.empty() ? "baked 0.5" : model_.timestepInput.c_str(), model_.padMultiple);
     }
@@ -532,7 +534,8 @@ private:
                 auto bad = enginePath_;
                 bad += ".bad";
                 std::filesystem::rename(enginePath_, bad, ec);
-                LOG_WARN("rife", "Cached engine %s did not load (%s); rebuilding it", enginePath_.filename().string().c_str(),
+                LOG_WARN("rife", "Cached engine %s did not load (%s); rebuilding it",
+                         modelcat::PathText(enginePath_.filename()).c_str(),
                          e.what());
             }
         }
@@ -551,7 +554,8 @@ private:
         const auto engine = enginePath_;
         const int device = cudaDevice_;
         const rife::ModelInfo model = model_;
-        LOG_INFO("rife", "No cached engine for %dx%d: building %s", pw, ph, engine.filename().string().c_str());
+        LOG_INFO("rife", "No cached engine for %dx%d: building %s", pw, ph,
+                 modelcat::PathText(engine.filename()).c_str());
         build_ = JoinOrStartBuild(engine, [onnx, engine, device, model, pw, ph](std::shared_ptr<BuildState> state) {
             std::thread([state, onnx, engine, device, model, pw, ph] {
                 try {

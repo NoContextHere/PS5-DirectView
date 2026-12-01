@@ -155,6 +155,19 @@ public:
     }
 
     bool Process(ID3D11DeviceContext* context, const StageFrame& in, StageFrame& out) override {
+        try {
+            return ProcessFrame(context, in, out);
+        } catch (const std::exception& e) {
+            // Anything ProcessFrame doesn't handle itself (a file system error
+            // while picking the default model, out of host memory...) turns the
+            // stage into a visible error with frames passing through, instead
+            // of reaching the window procedure, which closes the app.
+            Fail(L"NIRE stopped: " + dvlog::Wide(e.what()));
+            return false;
+        }
+    }
+
+    bool ProcessFrame(ID3D11DeviceContext* context, const StageFrame& in, StageFrame& out) {
         PollJob();
         if (failed_ || !in.texture || !in.width || !in.height) return false;
         if (!resolved_ && !ResolveDefault(in)) return false;
