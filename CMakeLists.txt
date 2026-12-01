@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.23)
-project(PS5DirectView VERSION 0.9.0 LANGUAGES C CXX)
+project(PS5DirectView VERSION 1.4.0 LANGUAGES C CXX)
 
 # DirectView is a Windows 10/11 x64 app (Direct3D 11, Media Foundation, Raw
 # Input). On other systems only the portable unit tests can be configured, so
@@ -32,6 +32,7 @@ set(PS5DV_SHARED_SRC
   src/Renderer.h
   src/Audio.cpp
   src/Audio.h
+  src/AudioSync.h
   src/Ui.cpp
   src/Ui.h
   src/ControllerState.cpp
@@ -113,6 +114,12 @@ if(PS5DV_WIN)
   endif()
 endif()
 
+# GPU self-check (PS5DirectView-SelfCheck.exe, docs/GPU-SELF-CHECK.md): builds
+# and times the default NIRE and RIFE engines on the user's GPU. Needs both stages.
+if(PS5DV_WIN AND DIRECTVIEW_ENABLE_NIRE AND DIRECTVIEW_ENABLE_RIFE)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/src/experimental/selfcheck/selfcheck.cmake)
+endif()
+
 # Offline unit tests. InputTests uses Windows virtual-key codes; the rest are
 # portable C++ and also build on Linux (see the note at the top).
 if(PS5DV_WIN)
@@ -163,6 +170,20 @@ endif()
 add_executable(RifePacingTests EXCLUDE_FROM_ALL tests/RifePacingTests.cpp)
 target_include_directories(RifePacingTests PRIVATE src)
 target_compile_features(RifePacingTests PRIVATE cxx_std_20)
+find_package(Threads REQUIRED) # RifeAsync.h's worker thread
+target_link_libraries(RifePacingTests PRIVATE Threads::Threads)
+target_compile_definitions(RifePacingTests PRIVATE DV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(PS5DV_WIN)
+  target_compile_options(RifePacingTests PRIVATE /EHsc /utf-8)
+endif()
+
+# Audio delay line and frame-generation audio sync (portable, no audio device needed).
+add_executable(AudioSyncTests EXCLUDE_FROM_ALL tests/AudioSyncTests.cpp)
+target_include_directories(AudioSyncTests PRIVATE src)
+target_compile_features(AudioSyncTests PRIVATE cxx_std_20)
+if(PS5DV_WIN)
+  target_compile_options(AudioSyncTests PRIVATE /W4 /EHsc /utf-8)
+endif()
 
 add_executable(NireTests EXCLUDE_FROM_ALL tests/NireTests.cpp)
 target_include_directories(NireTests PRIVATE src)
@@ -178,6 +199,15 @@ target_compile_features(ModelCatalogTests PRIVATE cxx_std_20)
 target_compile_definitions(ModelCatalogTests PRIVATE DV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 if(PS5DV_WIN)
   target_compile_options(ModelCatalogTests PRIVATE /EHsc /utf-8)
+endif()
+
+# GPU self-check planning, statistics and report text (portable, no GPU needed).
+add_executable(SelfCheckTests EXCLUDE_FROM_ALL tests/SelfCheckTests.cpp)
+target_include_directories(SelfCheckTests PRIVATE src)
+target_compile_features(SelfCheckTests PRIVATE cxx_std_20)
+target_compile_definitions(SelfCheckTests PRIVATE DV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(PS5DV_WIN)
+  target_compile_options(SelfCheckTests PRIVATE /EHsc /utf-8)
 endif()
 
 add_executable(FrameGenerationTests EXCLUDE_FROM_ALL tests/FrameGenerationTests.cpp)

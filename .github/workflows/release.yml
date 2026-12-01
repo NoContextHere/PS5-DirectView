@@ -8,7 +8,8 @@ name: Release
 #   PS5DirectView-<tag>-windows-x64-nvidia.zip
 #       NIRE + RIFE compiled in (CUDA 13 + TensorRT 11), the TensorRT runtime and
 #       builder DLLs for GTX 16 / RTX 20, RTX 30, RTX 40 and RTX 50 cards, and the
-#       models\ folder (default model per GPU class + extra models, docs/MODELS.md).
+#       models\ folder (default model per GPU class + extra models, docs/MODELS.md), and
+#       PS5DirectView-SelfCheck.exe, which builds and times them on the user's GPU.
 #   PS5DirectView-<tag>-windows-x64.zip
 #       the standard build without NIRE/RIFE (no CUDA or TensorRT needed).
 #
@@ -64,12 +65,12 @@ jobs:
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake --build build --parallel -- -k 0 PS5DirectView InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests
+          cmake --build build --parallel -- -k 0 PS5DirectView PS5DirectViewSelfCheck InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests SelfCheckTests
 
       - name: Tests (CPU-side; no GPU on the runner)
         shell: pwsh
         run: |
-          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','NireTests','RifePacingTests','FrameGenerationTests','ModelCatalogTests') {
+          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','NireTests','RifePacingTests','FrameGenerationTests','ModelCatalogTests','SelfCheckTests') {
             Write-Host "== $t"; & "build\$t.exe"; if ($LASTEXITCODE -ne 0) { exit 1 }
           }
 
@@ -81,6 +82,8 @@ jobs:
           $deps = & $dumpbin.FullName /nologo /dependents build\PS5DirectView.exe
           $deps
           if (-not ($deps -match 'nvinfer_11\.dll')) { throw 'exe does not link TensorRT: NIRE/RIFE are not in this build' }
+          $deps = & $dumpbin.FullName /nologo /dependents build\PS5DirectView-SelfCheck.exe
+          if (-not ($deps -match 'nvinfer_11\.dll')) { throw 'PS5DirectView-SelfCheck.exe does not link TensorRT' }
 
       - name: Package
         shell: pwsh
@@ -88,6 +91,8 @@ jobs:
           $name = "PS5DirectView-$env:RELEASE_TAG-windows-x64-nvidia"
           New-Item -ItemType Directory $name, "$name\docs" | Out-Null
           Copy-Item build\PS5DirectView.exe, build\PS5DirectView.pdb, README.md, LICENSE, FRAME-GENERATION.md $name
+          # GPU self-check (docs/GPU-SELF-CHECK.md): builds and times the default NIRE/RIFE engines on the user's GPU.
+          Copy-Item build\PS5DirectView-SelfCheck.exe $name
           Copy-Item docs\*.md "$name\docs"
           Copy-Item third_party\README.md "$name\THIRD_PARTY.md"
           Copy-Item third_party\rife\LICENSE "$name\docs\RIFE-LICENSE.txt"
@@ -122,6 +127,8 @@ jobs:
             'https://docs.nvidia.com/deeplearning/tensorrt/latest/reference/sla.html'
             'They are not covered by DirectView''s AGPL-3.0 licence. Copyright (c) NVIDIA Corporation.'
           ) | Set-Content -Encoding utf8 "$name\TensorRT-NOTICE.txt"
+          python .github\scripts\check-package-links.py $name
+          if ($LASTEXITCODE -ne 0) { throw "$name has README/docs links to files it doesn't contain" }
           Compress-Archive -Path $name -DestinationPath "$name.zip" -CompressionLevel Optimal
           $size = (Get-Item "$name.zip").Length
           Write-Host "$name.zip: $([math]::Round($size/1MB)) MB"
@@ -142,14 +149,17 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - name: Configure
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Build
-        run: cmake --build build --config Release --parallel --target PS5DirectView InputTests CryptoTests ExperimentalTests FrameGenerationTests ModelCatalogTests
+        run: cmake --build build --config Release --parallel --target PS5DirectView InputTests CryptoTests ExperimentalTests FrameGenerationTests ModelCatalogTests SelfCheckTests
       - name: Tests
         shell: pwsh
         run: |
-          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','FrameGenerationTests','ModelCatalogTests') {
+          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','FrameGenerationTests','ModelCatalogTests','SelfCheckTests') {
             Write-Host "== $t"; & "build\Release\$t.exe"; if ($LASTEXITCODE -ne 0) { exit 1 }
           }
       - name: Package
@@ -158,9 +168,12 @@ jobs:
           $name = "PS5DirectView-$env:RELEASE_TAG-windows-x64"
           New-Item -ItemType Directory $name, "$name\docs" | Out-Null
           Copy-Item build\Release\PS5DirectView.exe, build\Release\PS5DirectView.pdb, README.md, LICENSE, FRAME-GENERATION.md $name
-          Copy-Item docs\DIAGNOSTICS.md, docs\ARCHITECTURE.md "$name\docs"
+          # All the docs, so every link in README.md works in this zip too.
+          Copy-Item docs\*.md "$name\docs"
           Copy-Item third_party\README.md "$name\THIRD_PARTY.md"
           Copy-Item test-1080p60.mp4 $name
+          python .github\scripts\check-package-links.py $name
+          if ($LASTEXITCODE -ne 0) { throw "$name has README/docs links to files it doesn't contain" }
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
       - uses: actions/upload-artifact@v7

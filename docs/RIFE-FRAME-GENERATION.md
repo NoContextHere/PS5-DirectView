@@ -8,10 +8,10 @@ It lives in **Settings → Experimental → Frame generation → RIFE**, next to
 original shader 30-in-60 interpolator, which is kept as the default and as the
 fallback. Only one of the two runs at a time.
 
-> **Status: built and unit-tested in CI/Linux, not yet run on an NVIDIA GPU.**
+> **Status: built for Windows and unit-tested, not yet run on an NVIDIA GPU.**
 > Nothing in this document is a measured GPU result. The numbers that matter
 > (inference ms, capture-to-display latency, steady output) have to come from
-> your PC; section 7 says how to get them, and the log has what is needed to
+> your PC; section 9 says how to get them, and the log has what is needed to
 > debug a bad run (section 6).
 
 ## 1. What runs where
@@ -154,6 +154,45 @@ card's own USB delay. Controls still respond at the game's real frame rate.
 The RIFE card shows how long real frames wait right now ("Real frames wait ~N
 ms"). If responsiveness matters more than smoothness, turn RIFE off.
 
+**Where the work runs.** RIFE inference does not block the render thread. The
+render thread copies each new picture into RIFE's own textures (a GPU copy)
+and hands the pair to a worker thread, which runs pack, inference and unpack
+on the GPU and waits for it. Meanwhile the main loop keeps presenting, drawing
+the UI and taking capture frames; when the worker finishes, it signals an event
+the main loop waits on, and the midpoint is scheduled as above. If the result
+is not ready by the deadline (90% of the half interval after the picture
+arrived), the real frame goes out without it and the midpoint counts as
+late; a slow GPU therefore costs generated frames, never real-frame delay
+beyond that budget. The `fg` figure in the log's "render avg" line is only
+the render thread's share (copies and scheduling); RIFE's GPU time is the
+p50/p95/p99 in the RIFE card. The stage holds 8 frame-sized textures (about
+15 MB each at 1440p) so the GPU and the render thread never touch the same one at the same time.
+
+### 4.1 Delay audio to match
+
+Because real frames wait, the HDMI audio passthrough would otherwise play
+ahead of the picture. **Delay audio to match** in the RIFE card (off by
+default, saved as `RifeSyncAudio`) holds the audio back by the same amount:
+
+* The delay is what the pacer reports as the real-frame wait (half an input
+  interval, plus D with Smooth pacing), only while RIFE is generating. It
+  is re-read once a second, applied in 0.5 ms steps, and changes under 2 ms
+  are ignored.
+* It rises at once, but only drops after the lower value has held for 4 s,
+  so a still scene or a short pass-through doesn't move the audio back and
+  forth. Switching the option or RIFE off removes it at once.
+* Each change is one splice in the audio stream with 3 ms fades (silence
+  inserted when the delay grows, audio cut when it shrinks), never a click
+  or a hard skip. The jitter cushion and latency ceiling of the passthrough
+  ignore the held-back part, so the delay doesn't trigger skips.
+* The audio status line shows it: "(~N ms, 16.7 ms frame-gen sync)". The
+  log has one `audio` line per change ("Frame-generation sync: audio
+  delayed by N ms").
+
+The logic lives in `src/AudioSync.h` and is covered by `AudioSyncTests`.
+It is not measured on a real card yet: check lip sync and the status line
+on your PC (section 9).
+
 ## 5. Quality features
 
 * **Keep still HUD sharp** (on by default): where the two real frames do not
@@ -181,7 +220,7 @@ For a RIFE run the useful lines are, in order:
   VRAM ~N MB, N MB free`.
 * `Display refresh: N Hz` (from the renderer) and `Capture N fps, display N Hz:
   <cadence>` each time the cadence changes, with the pass-through reason.
-* `First generated frame: N ms GPU at WxH (padded WxH)`.
+* `First generated frame: N ms GPU at WxH (padded WxH), off the render thread`.
 * Every 30 s: generated / late / skipped / cuts, GPU p50/p95/p99, midpoint and
   real-frame delay, capture fps and display Hz.
 
@@ -229,7 +268,9 @@ python validate_onnx.py --checkpoint models\flownet_v4.26.pkl --onnx models\rife
 
 ### 7.3 Build DirectView with RIFE
 
-Install, then point CMake at them:
+Skip this with the NVIDIA download: it has RIFE built in and brings the
+TensorRT DLLs. Building yourself is only for changing the code. Install, then
+point CMake at them:
 
 * Visual Studio 2022 (MSVC x64), CMake 3.23+
 * NVIDIA driver R580 or newer
@@ -271,13 +312,18 @@ Switching RIFE off and on during a build joins the running build.
 | Backend | What it is | Precision |
 |---|---|---|
 | TensorRT (preferred) | Engine built on your GPU from the ONNX for the exact padded capture size; `enqueueV3` on a CUDA stream. | From the export (FP16 recommended, FP32 for reference) |
-| CUDA (ONNX) | ONNX Runtime CUDA execution provider on the same CUDA stream with I/O bound to the same device buffers. Same model, no TensorRT. | From the export |
+| CUDA (ONNX) | ONNX Runtime CUDA execution provider on the same CUDA stream with I/O bound to the same device buffers. Same model, no TensorRT. Only in your own build with `-DONNXRUNTIME_ROOT`; the NVIDIA download is TensorRT only. | From the export |
 | Built-in 30-in-60 | The original shader block-matching interpolator (no AI). | — |
 
 RIFE never runs on the CPU. If a backend fails, the tab shows the reason and
 switches RIFE off; nothing falls back silently.
 
 ## 9. What to measure (not done yet)
+
+Items 3 and 4 (engine build, VRAM, GPU time per model against the 15 / 7.5 ms
+budgets) are one command: `PS5DirectView-SelfCheck.exe` in the DirectView
+folder writes a report with them ([GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)).
+The rest needs a real signal.
 
 Run with a real PS5 signal at your target mode and report median / P95 / P99:
 
@@ -297,6 +343,10 @@ Run with a real PS5 signal at your target mode and report median / P95 / P99:
    latency.
 7. HUD protection on/off on a game with a static HUD over a moving scene.
 8. GPU power, clocks and utilisation (`nvidia-smi dmon -s pucm`), and CPU use.
+9. **Lip sync** with Delay audio to match on and off: in the same 240 fps
+   recording, a clap or a muzzle flash with its sound. With it on, sound and
+   picture should line up within a few ms; listen for any click when the
+   delay changes (switching pacing moves it by the RIFE time).
 
 If the GPU time is too high: a Lite model, then flow scale 0.5, then a lower
 capture resolution.
@@ -305,21 +355,22 @@ capture resolution.
 
 * Only 2x (one generated frame per real frame, t = 0.5). The multiplier
   option shows 2x only.
-* Inference is synchronous on the render thread (the result decides what to
-  present). Making it asynchronous with an event the main loop waits on would
-  free the thread during inference; the capture thread is unaffected either
-  way.
 * The phase detector and scene-cut thresholds are starting values; tune them
   with real footage.
-* The built-in shader interpolator still uses a fixed phase.
+* The 30-in-60 phase detector (`src/FramePhase.h`) is shared with the built-in
+  shader interpolator, so threshold changes affect both.
 * SDR only: everything after YUV→RGB is 8-bit BGRA (see docs/ARCHITECTURE.md).
-* Not verified here: the D3D11 interop and the ONNX Runtime backend compile
-  only with the Windows SDK / ONNX Runtime headers. The RIFE C++ files were
-  syntax-checked with MinGW against the CUDA 13.2 Windows headers and
-  TensorRT 11.5 headers, and the CUDA kernels compiled with nvcc 13.2 for
-  `sm_75`, `sm_89` and `sm_120` (no register spills); MSVC has not built this
-  version yet.
-* Audio is not delayed to match the frame-pairing delay.
+* Compiled, not run: the NVIDIA release build (`.github/workflows/release.yml`)
+  compiles all of the RIFE code, D3D11 interop included, with MSVC (Visual
+  Studio 2022) and nvcc 13.5 against TensorRT 11.5, with CUDA kernels for
+  `sm_75`, `sm_86`, `sm_89` and `sm_120` (plus PTX for newer GPUs), and runs
+  the CPU-side tests; it first did so for the v1.4.0 draft. None of it has run
+  on a GPU yet.
+* The ONNX Runtime (CUDA) backend is not in the release build and has never
+  been compiled: it needs the ONNX Runtime headers (`-DONNXRUNTIME_ROOT`).
+* Audio follows the frame-pairing delay only with **Delay audio to match**
+  on (section 4.1). The built-in 30-in-60 shader interpolator doesn't
+  report a delay, so audio isn't delayed for it.
 
 ## 11. What came from where (licences)
 

@@ -1,7 +1,8 @@
 # Vendored third-party code
 
-Everything here is compiled into `PS5DirectView.exe` as static libraries
-(`third_party/CMakeLists.txt`). Nothing is downloaded at build time.
+The libraries here are compiled into `PS5DirectView.exe` as static libraries
+(`third_party/CMakeLists.txt`); `fsr1/` and `rife/` are reference and licence
+files only. Nothing is downloaded at build time.
 
 | Directory | Upstream | Version | Licence | Used for |
 |---|---|---|---|---|
@@ -11,6 +12,8 @@ Everything here is compiled into `PS5DirectView.exe` as static libraries
 | `jerasure/` | [streetpea/jerasure](https://github.com/streetpea/jerasure) | `505ccb4bc69eee8d7ea40a6089a056b99671134f` | BSD-3-Clause | Remote Play FEC (linked by the transport; video itself is discarded) |
 | `gf-complete/` | [streetpea/gf-complete](https://github.com/streetpea/gf-complete) | `fa54a4670a5705c84abf6c24b92b0cd479625478` + chiaki-ng `scripts/windows-vc/gf-complete.patch` | BSD-3-Clause | Galois-field maths for jerasure |
 | `mbedtls/` | [Mbed-TLS/mbedtls](https://github.com/Mbed-TLS/mbedtls) `library/` + `include/` | v2.28.10 | Apache-2.0 | AES/GCM, ECDH secp256k1, HMAC-SHA256, CTR-DRBG for the Remote Play crypto |
+| `fsr1/` | [GPUOpen-Effects/FidelityFX-FSR](https://github.com/GPUOpen-Effects/FidelityFX-FSR) `ffx_a.h`, `ffx_fsr1.h` | v1.20210629 | MIT (in the file headers) | Reference for the FSR 1 EASU kernel embedded in the renderer's shaders (F6) |
+| `rife/LICENSE` | [Practical-RIFE](https://github.com/hzwer/Practical-RIFE), [vs-rife](https://github.com/HolyWu/vs-rife) | — | MIT | Licence notices only: RIFE weights (`models/rife`) and the IFNet code adapted in `tools/rife/`. Nothing here is compiled. |
 
 ## What was left out, and why
 

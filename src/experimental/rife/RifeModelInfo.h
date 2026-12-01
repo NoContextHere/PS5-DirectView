@@ -15,8 +15,8 @@
 // are ignored, so tools may add their own (the models pack adds "kind",
 // "name", "default_for", "license", ...).
 
-#include <cstdlib>
-#include <map>
+#include "../MiniJson.h"
+
 #include <string>
 
 namespace rife {
@@ -39,93 +39,10 @@ struct ModelInfo {
 
 namespace detail {
 
-// Top-level keys of a flat JSON object -> raw value text (strings without
-// their quotes, unescaped; arrays/objects/numbers/literals as written).
-// Not a general JSON parser: enough for the sidecars our tools write, and
-// strict enough that a key inside a nested object or a string can't be
-// mistaken for a top-level one.
-inline bool TopLevel(const std::string& j, std::map<std::string, std::string>& out) {
-    size_t i = 0;
-    auto ws = [&] { while (i < j.size() && (j[i] == ' ' || j[i] == '\t' || j[i] == '\r' || j[i] == '\n')) ++i; };
-    auto str = [&](std::string& s) {
-        if (i >= j.size() || j[i] != '"') return false;
-        for (++i; i < j.size(); ++i) {
-            const char c = j[i];
-            if (c == '"') { ++i; return true; }
-            if (c == '\\' && i + 1 < j.size()) {
-                const char e = j[++i];
-                s += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e == 'b' ? '\b' : e == 'f' ? '\f' : e;
-                if (e == 'u') { s.pop_back(); s += '?'; i += 4; } // non-ASCII escapes are not needed here
-            } else {
-                s += c;
-            }
-        }
-        return false;
-    };
-    ws();
-    if (i >= j.size() || j[i] != '{') return false;
-    ++i;
-    for (;;) {
-        ws();
-        if (i < j.size() && j[i] == '}') return true;
-        std::string key;
-        if (!str(key)) return false;
-        ws();
-        if (i >= j.size() || j[i] != ':') return false;
-        ++i;
-        ws();
-        if (i >= j.size()) return false;
-        std::string value;
-        if (j[i] == '"') {
-            if (!str(value)) return false;
-        } else {
-            const size_t start = i;
-            int depth = 0;
-            bool inString = false;
-            for (; i < j.size(); ++i) {
-                const char c = j[i];
-                if (inString) {
-                    if (c == '\\') ++i;
-                    else if (c == '"') inString = false;
-                    continue;
-                }
-                if (c == '"') inString = true;
-                else if (c == '[' || c == '{') ++depth;
-                else if (c == ']' || c == '}') { if (depth == 0) break; --depth; }
-                else if (c == ',' && depth == 0) break;
-            }
-            if (depth != 0 || inString) return false;
-            size_t end = i;
-            while (end > start && (j[end - 1] == ' ' || j[end - 1] == '\t' || j[end - 1] == '\r' || j[end - 1] == '\n'))
-                --end;
-            value = j.substr(start, end - start);
-        }
-        out[key] = value;
-        ws();
-        if (i < j.size() && j[i] == ',') { ++i; continue; }
-        if (i < j.size() && j[i] == '}') return true;
-        return false;
-    }
-}
-
-inline bool Number(const std::map<std::string, std::string>& kv, const char* key, double& out) {
-    const auto it = kv.find(key);
-    if (it == kv.end() || it->second.empty()) return false;
-    char* end = nullptr;
-    out = std::strtod(it->second.c_str(), &end);
-    return end != it->second.c_str() && *end == '\0';
-}
-inline bool Pair(const std::map<std::string, std::string>& kv, const char* key, int& a, int& b) {
-    const auto it = kv.find(key);
-    if (it == kv.end() || it->second.size() < 2 || it->second.front() != '[') return false;
-    const char* s = it->second.c_str() + 1;
-    char* end = nullptr;
-    a = static_cast<int>(std::strtol(s, &end, 10));
-    if (end == s) return false;
-    while (*end == ' ' || *end == ',') ++end;
-    const char* s2 = end;
-    b = static_cast<int>(std::strtol(s2, &end, 10));
-    return end != s2;
+// [a, b] of two whole numbers (the format 1 "capture" / "padded" sizes).
+inline bool Pair(const minijson::Value* v, int& a, int& b) {
+    return v && v->IsArray() && v->array.size() == 2 && minijson::ToInt(&v->array[0], a) &&
+           minijson::ToInt(&v->array[1], b);
 }
 
 // "rife-v4.<digits>" with an optional "-lite" / "-heavy" (or ".lite" ...).
@@ -154,46 +71,55 @@ inline std::string DisplayNameFor(const std::string& id) {
 // Returns an empty string on success, otherwise why the sidecar is unusable.
 inline std::string ParseModelInfo(const std::string& json, ModelInfo& m) {
     using namespace detail;
-    std::map<std::string, std::string> kv;
-    if (!TopLevel(json, kv)) return "the model description is not valid JSON";
-    double number = 0;
-    m.format = Number(kv, "format", number) ? static_cast<int>(number) : 1;
+    using minijson::ToInt;
+    minijson::Value j;
+    std::string error;
+    if (!minijson::Parse(json, j, error)) return "the model description is not valid JSON: " + error;
+    if (!j.IsObject()) return "the model description is not a JSON object";
+    const minijson::Value* format = j.Get("format");
+    m.format = 1;
+    if (format && !format->IsNull() && !ToInt(format, m.format)) return "\"format\" must be a whole number";
     if (m.format < 1 || m.format > 2)
         return "the model description is format " + std::to_string(m.format) +
                ", newer than this DirectView understands. Update DirectView";
-    const auto model = kv.find("model");
-    if (model == kv.end() || model->second.empty()) return "the model description has no \"model\" field";
-    m.model = model->second;
+    m.model = j.StringOr("model");
+    if (m.model.empty()) return "the model description has no \"model\" field";
     if (m.model == "untrained-test-only")
         return "this file was exported with --random-weights for testing and has no trained weights";
     if (m.format == 1 ? m.model != "rife-v4.26" : !IsRifeV4Id(m.model))
         return "this file is \"" + m.model + "\", not a RIFE 4.x frame interpolation model";
-    const auto name = kv.find("display_name");
-    m.displayName = name != kv.end() && !name->second.empty() ? name->second : DisplayNameFor(m.model);
-    const auto precision = kv.find("precision");
-    m.precision = precision != kv.end() ? precision->second : "fp32"; // first exports had no field
+    m.displayName = j.StringOr("display_name");
+    if (m.displayName.empty()) m.displayName = DisplayNameFor(m.model);
+    const minijson::Value* precision = j.Get("precision");
+    if (precision && !precision->IsNull() && !precision->IsString()) return "\"precision\" must be \"fp16\" or \"fp32\"";
+    m.precision = j.StringOr("precision", "fp32"); // first exports had no field
     if (m.precision != "fp16" && m.precision != "fp32") return "unknown precision \"" + m.precision + "\"";
-    if (!Number(kv, "scale", m.scale) || !(m.scale == 1.0 || m.scale == 0.5 || m.scale == 0.25))
-        return "missing or unsupported flow scale";
+    m.scale = j.NumberOr("scale", 0.0);
+    if (!(m.scale == 1.0 || m.scale == 0.5 || m.scale == 0.25)) return "missing or unsupported flow scale";
 
-    const auto ts = kv.find("timestep_input");
-    m.timestepInput = ts != kv.end() && ts->second != "null" ? ts->second : "";
-    if (m.timestepInput.empty() && (!Number(kv, "timestep", m.timestep) || m.timestep != 0.5))
+    const minijson::Value* ts = j.Get("timestep_input");
+    if (ts && !ts->IsNull() && !ts->IsString()) return "\"timestep_input\" must be a tensor name or null";
+    m.timestepInput = ts && ts->IsString() ? ts->string : "";
+    const minijson::Value* t = j.Get("timestep");
+    m.timestep = t && t->IsNumber() ? t->number : 0.5;
+    if (m.timestepInput.empty() && (!t || !t->IsNumber() || m.timestep != 0.5))
         return "only t = 0.5 (one generated frame per pair) is supported";
 
-    const auto dyn = kv.find("dynamic");
-    m.dynamic = m.format >= 2 && dyn != kv.end() && dyn->second == "true";
+    const minijson::Value* dyn = j.Get("dynamic");
+    m.dynamic = m.format >= 2 && dyn && dyn->IsBool() && dyn->boolean;
     const int defaultMultiple = m.scale == 1.0 ? 64 : m.scale == 0.5 ? 128 : 256; // RIFE 4.26 rule
-    m.padMultiple = Number(kv, "pad_multiple", number) ? static_cast<int>(number) : (m.dynamic ? 0 : defaultMultiple);
+    const minijson::Value* pad = j.Get("pad_multiple");
+    m.padMultiple = m.dynamic ? 0 : defaultMultiple;
+    if (pad && !pad->IsNull() && !ToInt(pad, m.padMultiple)) m.padMultiple = 0;
     if (m.padMultiple < 8 || m.padMultiple > 1024 || (m.padMultiple & (m.padMultiple - 1)))
         return "missing or invalid pad multiple";
     if (m.dynamic) {
         m.captureW = m.captureH = m.paddedW = m.paddedH = 0;
         return {};
     }
-    if (!Pair(kv, "capture", m.captureW, m.captureH) || m.captureW <= 0 || m.captureH <= 0)
+    if (!Pair(j.Get("capture"), m.captureW, m.captureH) || m.captureW <= 0 || m.captureH <= 0)
         return "missing capture size";
-    if (!Pair(kv, "padded", m.paddedW, m.paddedH) || m.paddedW < m.captureW || m.paddedH < m.captureH)
+    if (!Pair(j.Get("padded"), m.paddedW, m.paddedH) || m.paddedW < m.captureW || m.paddedH < m.captureH)
         return "missing or invalid padded size";
     if (m.paddedW % m.padMultiple || m.paddedH % m.padMultiple)
         return "padded size is not a multiple of " + std::to_string(m.padMultiple);

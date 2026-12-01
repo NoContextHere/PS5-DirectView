@@ -1,4 +1,5 @@
 #include "Audio.h"
+#include "AudioSync.h"
 #include "Capture.h"
 #include "CrashHandler.h"
 #include "Diagnostics.h"
@@ -35,21 +36,10 @@ constexpr UINT_PTR kStatusTimer = 1;
 constexpr float kSharpLevels[] = {0.0f, 0.3f, 0.6f, 1.0f};
 constexpr wchar_t kRegistryKey[] = L"Software\\PS5DirectView";
 
-std::wstring NarrowToWide(const std::string& text) {
-    if (text.empty()) return {};
-    int count = MultiByteToWideChar(CP_UTF8, 0, text.c_str(),
-                                   static_cast<int>(text.size()), nullptr, 0);
-    if (count == 0) return std::wstring(text.begin(), text.end());
-    std::wstring output(static_cast<size_t>(count), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.c_str(),
-                        static_cast<int>(text.size()), output.data(), count);
-    return output;
-}
-
 // Writes the crash report and builds the text shown in the fatal-error box.
 std::wstring FatalErrorText(const char* what) {
     const std::wstring report = dvcrash::ReportFatal(what);
-    return NarrowToWide(what) + L"\n\nA crash report and dump were saved:\n" + report +
+    return dvlog::Wide(what ? what : "") + L"\n\nA crash report and dump were saved:\n" + report +
            L"\n\nSession log:\n" + dvlog::CurrentLogPath();
 }
 
@@ -190,6 +180,7 @@ Settings LoadSettings() {
     s.rife.sceneChangeFallback = LoadDword(L"RifeSceneFallback", 1) != 0;
     s.rife.protectStatic = LoadDword(L"RifeProtectStatic", 1) != 0;
     s.rife.showTimings = LoadDword(L"RifeShowTimings", 1) != 0;
+    s.rife.syncAudio = LoadDword(L"RifeSyncAudio", 0) != 0;
     s.rife.Clamp();
     return s;
 }
@@ -229,6 +220,7 @@ void SaveSettings(const Settings& s) {
     SaveDword(L"RifeSceneFallback", s.rife.sceneChangeFallback);
     SaveDword(L"RifeProtectStatic", s.rife.protectStatic);
     SaveDword(L"RifeShowTimings", s.rife.showTimings);
+    SaveDword(L"RifeSyncAudio", s.rife.syncAudio);
 }
 
 // Keeps Windows from parking this process on efficiency cores / low clocks,
@@ -360,17 +352,24 @@ public:
         bool quit = false;
         while (!quit) {
             dvcrash::Heartbeat();
-            // Experimental frame generation may ask for timed presents; its
-            // waitable timer joins the capture event. Null = classic loop.
+            // Experimental frame generation may ask for timed presents (its
+            // waitable timer) and runs inference on a worker thread (its
+            // work-done event); both join the capture event. Null = classic loop.
             const HANDLE pacing = renderer_.PacingTimer();
-            const HANDLE handles[] = {frameEvent_, pacing};
-            const DWORD count = pacing ? 2 : 1;
+            const HANDLE work = renderer_.FrameGenWorkEvent();
+            HANDLE handles[3] = {frameEvent_};
+            DWORD count = 1;
+            DWORD pacingIndex = 0, workIndex = 0; // 0 = not in the list
+            if (pacing) { pacingIndex = count; handles[count++] = pacing; }
+            if (work) { workIndex = count; handles[count++] = work; }
             const DWORD wait = MsgWaitForMultipleObjectsEx(
                 count, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if (wait == WAIT_OBJECT_0) {
                 OnFrameReady();
-            } else if (pacing && wait == WAIT_OBJECT_0 + 1) {
+            } else if (pacingIndex && wait == WAIT_OBJECT_0 + pacingIndex) {
                 renderer_.OnPacingTimer();
+            } else if (workIndex && wait == WAIT_OBJECT_0 + workIndex) {
+                renderer_.OnFrameGenWorkDone();
             } else if (wait == WAIT_OBJECT_0 + count) {
                 while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                     if (message.message == WM_QUIT) { quit = true; break; }
@@ -497,12 +496,14 @@ private:
         settings_.nire.Clamp();
         settings_.rife.Clamp();
         LOG_INFO("exp", "Experimental settings: NIRE %s (model \"%s\", output size %d, tiles mode %d size %d overlap %d, "
-                 "temporal %d) | RIFE %s (model \"%s\", backend %d, x%d, pacing %d, scene fallback %d, protect still %d)",
+                 "temporal %d) | RIFE %s (model \"%s\", backend %d, x%d, pacing %d, scene fallback %d, protect still %d, "
+                 "audio sync %d)",
                  settings_.nire.enabled ? "ON" : "off", dvlog::Utf8(settings_.nire.enginePath).c_str(),
                  settings_.nire.outputSize, settings_.nire.tileMode, settings_.nire.tileSize, settings_.nire.tileOverlap,
                  settings_.nire.temporal ? 1 : 0, settings_.rife.enabled ? "ON" : "off",
                  dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.multiplier,
-                 settings_.rife.pacing, settings_.rife.sceneChangeFallback ? 1 : 0, settings_.rife.protectStatic ? 1 : 0);
+                 settings_.rife.pacing, settings_.rife.sceneChangeFallback ? 1 : 0, settings_.rife.protectStatic ? 1 : 0,
+                 settings_.rife.syncAudio ? 1 : 0);
         SyncStage("nire", settings_.nire, nireStage_, nireError_,
                   [this](const NireSettings& s, std::wstring& error) {
                       return CreateNireStage(renderer_.Device(), s, error);
@@ -514,6 +515,21 @@ private:
                   },
                   [this](std::unique_ptr<IFrameGenStage> stage) { renderer_.SetFrameGenStage(std::move(stage)); });
         ApplyPicture();
+        UpdateAudioSync();
+    }
+
+    // "Delay audio to match" (RIFE card): holds the audio passthrough back as
+    // long as RIFE holds real frames back. Called once a second and whenever
+    // the Experimental settings change; switching off applies at once.
+    void UpdateAudioSync() {
+        double ms = 0.0;
+        if (settings_.rife.syncAudio && rifeStage_)
+            ms = audioSync_.Update(static_cast<double>(GetTickCount64()), rifeStage_->VideoDelayMs());
+        else
+            audioSync_.Reset();
+        if (ms != audio_.VideoSyncDelayMs())
+            LOG_INFO("audio", "Frame-generation sync: audio delayed by %.1f ms", ms);
+        audio_.SetVideoSyncDelayMs(ms);
     }
 
     static StageStatus IdleStatus(bool available, const std::wstring& error) {
@@ -682,7 +698,9 @@ private:
         info.videoHeight = frameHeight_;
         info.nire = NireStatus();
         info.rife = RifeStatus();
+        info.builtinInterpolation = renderer_.BuiltinInterpolationStatus();
         info.rifeOrtBackend = RifeOrtBackendAvailable();
+        info.audioSyncMs = audio_.VideoSyncDelayMs();
         return info;
     }
 
@@ -768,6 +786,7 @@ private:
         }
         if (ui_.SettingsOpen() && ++outputRefresh_ % 3 == 0) outputs_ = ListAudioOutputs();
         if (settingsDirty_) { SaveSettings(settings_); settingsDirty_ = false; }
+        UpdateAudioSync();
         rpStatus_ = remote_.Status();
         inputStats_ = input_.Stats();
         wchar_t title[160];
@@ -1272,6 +1291,7 @@ private:
     // Experimental stages are owned by the renderer; these are borrowed views.
     INireStage* nireStage_ = nullptr;
     IRifeStage* rifeStage_ = nullptr;
+    audiosync::AudioSyncFollower audioSync_; // RIFE real-frame hold -> audio delay
     std::wstring nireError_, rifeError_;
     bool rendererReady_ = false;
     bool fullscreen_ = false;
