@@ -38,6 +38,7 @@ int main(int argc,char**) {
     CoInitializeEx(nullptr,COINIT_MULTITHREADED); MFStartup(MF_VERSION);
     HWND window=CreateWindowExW(0,L"STATIC",L"DirectView render test",WS_OVERLAPPEDWINDOW,
         0,0,512,256,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
+    HWND window60=nullptr;
     int result=0;
     try {
         // 30 fps game in a 60 Hz capture: odd capture frames bring a new game
@@ -85,7 +86,11 @@ int main(int argc,char**) {
         r.Render(frame(last+4,shift+16)); check(!D3DRendererTestAccess::Generated(r),"gap must not interpolate across it");
 
         // A 60 fps game: every capture frame is new, so nothing is generated.
-        D3DRenderer sixty; sixty.Initialize(window); sixty.SetVSync(false); sixty.SetFrameGeneration(true);
+        // A window holds one flip-model swap chain, so this renderer gets its own.
+        window60=CreateWindowExW(0,L"STATIC",L"DirectView render test 60",WS_OVERLAPPEDWINDOW,
+            0,0,512,256,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
+        check(window60!=nullptr,"second test window");
+        D3DRenderer sixty; sixty.Initialize(window60); sixty.SetVSync(false); sixty.SetFrameGeneration(true);
         bool generated60=false;
         for(unsigned s=1;s<=40;++s) { sixty.Render(frame(s,4*int(s))); generated60|=D3DRendererTestAccess::Generated(sixty); }
         check(!generated60,"a 60 fps game was interpolated");
@@ -97,5 +102,6 @@ int main(int argc,char**) {
         check(!D3DRendererTestAccess::Generated(r),"disabled mode generated a frame");
         puts("D3D11 motion interpolation and FSR presentation smoke tests passed");
     } catch(const std::exception& e) { fprintf(stderr,"FAIL: %s\n",e.what()); result=1; }
+    if (window60) DestroyWindow(window60);
     DestroyWindow(window); MFShutdown(); CoUninitialize(); return result;
 }
