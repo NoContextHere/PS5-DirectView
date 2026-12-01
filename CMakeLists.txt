@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.23)
-project(PS5DirectView VERSION 1.0.0 LANGUAGES C CXX)
+project(PS5DirectView VERSION 1.0.1 LANGUAGES C CXX)
 
 # DirectView is a Windows 10/11 x64 app (Direct3D 11, Media Foundation, Raw
 # Input). On other systems only the portable unit tests can be configured, so
@@ -28,6 +28,7 @@ set(PS5DV_SHARED_SRC
   src/main.cpp
   src/Capture.cpp
   src/Capture.h
+  src/CaptureModes.h
   src/Renderer.cpp
   src/Renderer.h
   src/Audio.cpp
@@ -208,6 +209,14 @@ target_compile_features(SelfCheckTests PRIVATE cxx_std_20)
 target_compile_definitions(SelfCheckTests PRIVATE DV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 if(PS5DV_WIN)
   target_compile_options(SelfCheckTests PRIVATE /EHsc /utf-8)
+endif()
+
+# Capture mode choice: grouping a card's modes, matching, fallback notes (portable, no card needed).
+add_executable(CaptureModeTests EXCLUDE_FROM_ALL tests/CaptureModeTests.cpp)
+target_include_directories(CaptureModeTests PRIVATE src)
+target_compile_features(CaptureModeTests PRIVATE cxx_std_20)
+if(PS5DV_WIN)
+  target_compile_options(CaptureModeTests PRIVATE /W4 /EHsc /utf-8)
 endif()
 
 add_executable(FrameGenerationTests EXCLUDE_FROM_ALL tests/FrameGenerationTests.cpp)

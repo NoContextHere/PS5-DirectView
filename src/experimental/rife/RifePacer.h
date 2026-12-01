@@ -61,13 +61,19 @@ inline bool NeedsPhaseDetection(double captureFps) {
     return (captureFps >= 47.0 && captureFps <= 62.0) || (captureFps >= 95.0 && captureFps <= 122.0);
 }
 
+// 24 / 25 / 30 fps capture (every frame is new) or a 50/60 or 100/120 Hz one
+// (the 30-in-60 detector finds the new frames). Anything else passes through.
+inline bool SupportedCaptureRate(double captureFps) {
+    return (captureFps >= 23.0 && captureFps <= 31.5) || NeedsPhaseDetection(captureFps);
+}
+
 // displayHz: refresh rate of the monitor showing DirectView (0 = unknown,
 // treated as 60). Generation is only offered where the display can show it.
 inline CadenceDecision DecideCadence(double captureFps, PhaseState phase, double displayHz) {
     CadenceDecision d;
     if (!std::isfinite(captureFps) || captureFps <= 0) { d.why = "Measuring the capture frame rate."; return d; }
     const double display = displayHz > 0 ? displayHz : 60.0;
-    if (captureFps >= 23.0 && captureFps <= 31.5) { // 24 / 25 / 30 fps capture
+    if (captureFps >= 23.0 && captureFps <= 31.5) { // 24 / 25 / 30 fps capture (see SupportedCaptureRate)
         if (2.0 * captureFps > display + 1.5) {
             d.why = "The display refreshes too slowly to show twice the capture rate.";
             return d;

@@ -33,10 +33,16 @@ public:
 
     void Reset() { phase_.Reset(); held_ = false; heldSequence_ = 0; }
 
+    // Only a 59.94/60 fps capture can carry a 30 fps game as 30-in-60; other
+    // capture modes pass through untouched.
+    static bool SupportsRate(double captureFps) {
+        return std::isfinite(captureFps) && captureFps >= 59.0 && captureFps <= 61.0;
+    }
+
     // Call before converting capture frame `sequence`.
     Plan Next(bool enabled, double captureFps, std::uint64_t sequence) {
         Plan p;
-        if (!enabled || !std::isfinite(captureFps) || captureFps < 59.0 || captureFps > 61.0) {
+        if (!enabled || !SupportsRate(captureFps)) {
             Reset();
             return p;
         }

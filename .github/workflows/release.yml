@@ -65,12 +65,12 @@ jobs:
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake --build build --parallel -- -k 0 PS5DirectView PS5DirectViewSelfCheck InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests SelfCheckTests
+          cmake --build build --parallel -- -k 0 PS5DirectView PS5DirectViewSelfCheck InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests SelfCheckTests CaptureModeTests
 
       - name: Tests (CPU-side; no GPU on the runner)
         shell: pwsh
         run: |
-          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','NireTests','RifePacingTests','FrameGenerationTests','ModelCatalogTests','SelfCheckTests') {
+          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','NireTests','RifePacingTests','FrameGenerationTests','ModelCatalogTests','SelfCheckTests','CaptureModeTests') {
             Write-Host "== $t"; & "build\$t.exe"; if ($LASTEXITCODE -ne 0) { exit 1 }
           }
 
@@ -155,11 +155,11 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Build
-        run: cmake --build build --config Release --parallel --target PS5DirectView InputTests CryptoTests ExperimentalTests FrameGenerationTests ModelCatalogTests SelfCheckTests
+        run: cmake --build build --config Release --parallel --target PS5DirectView InputTests CryptoTests ExperimentalTests FrameGenerationTests ModelCatalogTests SelfCheckTests CaptureModeTests
       - name: Tests
         shell: pwsh
         run: |
-          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','FrameGenerationTests','ModelCatalogTests','SelfCheckTests') {
+          foreach ($t in 'InputTests','CryptoTests','ExperimentalTests','FrameGenerationTests','ModelCatalogTests','SelfCheckTests','CaptureModeTests') {
             Write-Host "== $t"; & "build\Release\$t.exe"; if ($LASTEXITCODE -ne 0) { exit 1 }
           }
       - name: Package

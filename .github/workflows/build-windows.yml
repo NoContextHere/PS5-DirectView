@@ -19,7 +19,7 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Build tests
-        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests RendererFrameGenerationTests SelfCheckTests --parallel
+        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests RendererFrameGenerationTests SelfCheckTests CaptureModeTests --parallel
 
       - name: Input tests
         run: build\Release\InputTests.exe
@@ -41,6 +41,9 @@ jobs:
 
       - name: Default model catalog tests
         run: build\Release\ModelCatalogTests.exe
+
+      - name: Capture mode tests
+        run: build\Release\CaptureModeTests.exe
 
       # Synthetic D3D11 tests: motion midpoint, duplicate/gap handling, FSR
       # presentation. Hosted runners have no GPU, so this runs on the

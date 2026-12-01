@@ -37,6 +37,14 @@ unzip it anywhere and run `PS5DirectView.exe`. Windows 10/11 x64 only.
 
 ## What's new in this build
 
+**Capture mode** (new in v1.0.1)
+- Settings > Video & audio > **Capture mode** sets the resolution and frame rate the card sends over USB,
+  picked from the modes the card reports (for example 1080p at 120, 60 or 30 fps, or 1440p / 4K on cards
+  that offer them). **Auto** keeps DirectView's lowest-latency pick. Applies at once, is remembered, and
+  if a card can't do your choice DirectView says so and uses Auto.
+- NIRE and RIFE follow a change: a new size gets its own engine (built once, cached), the default models
+  are picked again for the new size, and RIFE re-measures the frame rate.
+
 **Modernized UI**
 - Settings are split into three tabs: Video & audio, Controller, and Experimental (press **X**).
 - The top bar shows live FPS and latency pills.
@@ -110,8 +118,8 @@ Full guide (models, export, build, first run, logs, what to measure): [docs/RIFE
 - **SDR only.** Everything after capture is 8-bit SDR. HDR is out of scope for this build on purpose,
   because it costs latency and complexity. Turn HDR off on the PS5.
 - **Your capture card sets the resolution, not the PS5.** Many cheap USB cards (MS2109/MS2130 class) only
-  output 1080p over USB, even with a 4K signal going in. Check what Windows actually negotiates before
-  exporting a model for 1440p.
+  output 1080p over USB, even with a 4K signal going in. Settings > Video & audio > Capture mode shows what
+  the card sends and every mode it offers; check it before exporting a model for 1440p.
 - **NVIDIA only**: GTX 16 / RTX 20 (Turing) or newer, driver R580+. The NVIDIA download brings the
   TensorRT 11.5 runtime with it and has the CUDA runtime built in, so the driver is all you install.
 - **Not measured yet.** No inference times, latency or stability numbers exist for either feature until
@@ -194,7 +202,8 @@ the original app's are on the [upstream releases page](https://github.com/babymo
 ## PS5 settings
 
 - Settings > System > HDMI > Enable HDCP: **Off**, otherwise the card gets a black screen.
-- Screen and Video: 1080p with 120 Hz off is the safe start for most cards. **HDR off.**
+- Screen and Video: 1080p with 120 Hz off is the safe start for most cards. **HDR off.** What the card then
+  sends to the PC is set in DirectView: Settings > Video & audio > Capture mode (Auto is the safe start).
 - For MnK: Settings > System > Remote Play > Enable Remote Play.
 - Optional, to wake the console: Power Saving > Features Available in Rest Mode > Stay Connected to the
   Internet, and Enable Turning On PS5 from Network.
