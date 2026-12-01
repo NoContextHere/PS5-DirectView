@@ -41,7 +41,7 @@ message(STATUS "TensorRT: ${TENSORRT_INCLUDE_DIR} ${TENSORRT_NVINFER}")
 set(DVTRT_DIR ${CMAKE_CURRENT_LIST_DIR})
 add_library(dvtrt STATIC
   ${DVTRT_DIR}/CudaUtil.h
-  ${DVTRT_DIR}/TrtEngine.h ${DVTRT_DIR}/TrtEngine.cpp
+  ${DVTRT_DIR}/EngineMeta.h ${DVTRT_DIR}/TrtEngine.h ${DVTRT_DIR}/TrtEngine.cpp
   ${DVTRT_DIR}/TrtBuilder.h ${DVTRT_DIR}/TrtBuilder.cpp
   ${DVTRT_DIR}/D3D11CudaInterop.h ${DVTRT_DIR}/D3D11CudaInterop.cpp
   ${DVTRT_DIR}/ImageKernels.h ${DVTRT_DIR}/ImageKernels.cu

@@ -57,14 +57,6 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::wstring Widen(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    std::wstring w(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
-    return w;
-}
-
 std::string PathUtf8(const fs::path& p) { return dvlog::Utf8(p.wstring()); }
 
 std::wstring Lower(std::wstring s) {
@@ -205,7 +197,7 @@ public:
                 SwitchToTilesAfterOom();
                 return false;
             }
-            Fail(Widen(e.what()));
+            Fail(dvlog::Wide(e.what()));
             return false;
         }
     }
@@ -232,7 +224,7 @@ public:
             s.detail = error_;
         } else if (!resolved_) {
             s.state = StageState::Loading;
-            s.engineState = L"Waiting for the first frame to pick the default model for " + Widen(gpu_.name);
+            s.engineState = L"Waiting for the first frame to pick the default model for " + dvlog::Wide(gpu_.name);
             s.detail = L"Frames pass through unchanged until the model is ready.";
         } else if (!engine_ || planWaiting_) {
             s.state = StageState::Loading;
@@ -251,13 +243,13 @@ public:
             d += ModelLine();
             if (busy_) d += std::to_wstring(busy_) + L" frame(s) repeated while the GPU was still busy. ";
             if (settings_.temporal) d += L"NIRE-T1 is not built yet; running single-frame. ";
-            for (const auto& w : info_.warnings) d += Widen(w) + L". ";
+            for (const auto& w : info_.warnings) d += dvlog::Wide(w) + L". ";
             if (!note_.empty()) d += note_;
             s.detail = d;
             s.engineState = job_ && !progress.empty() ? progress : modelName_ + (autoModel_ ? L" (default for this GPU)" : L"");
         }
         s.backend = L"TensorRT " + std::to_wstring(NV_TENSORRT_MAJOR) + L"." + std::to_wstring(NV_TENSORRT_MINOR) +
-                    L" " + precisionName_ + L" on " + Widen(gpu_.name) +
+                    L" " + precisionName_ + L" on " + dvlog::Wide(gpu_.name) +
                     (tiles_.size() > 1 ? L", " + std::to_wstring(tiles_.size()) + L" tiles of " +
                                              std::to_wstring(tileSize_) + L" px (overlap " +
                                              std::to_wstring(overlap_) + L")"
@@ -290,7 +282,7 @@ private:
         else throw dvtrt::TrtError("Unsupported NIRE file type; pick a .onnx model or a .engine/.plan file.");
         source_ = path;
         LoadModelInfo();
-        modelName_ = info_.name.empty() ? path.stem().wstring() : Widen(info_.name);
+        modelName_ = info_.name.empty() ? path.stem().wstring() : dvlog::Wide(info_.name);
         radius_ = info_.receptiveRadius >= 0 ? info_.receptiveRadius : kDefaultReceptiveRadius;
         align_ = std::max(1, info_.inputMultiple);
         packConv_ = nire::Conventions{info_.InScale(), info_.InBias(), info_.bgr};
@@ -328,13 +320,13 @@ private:
         std::string why;
         const fs::path path = NireDefaultModelPath(q, why);
         if (path.empty()) {
-            Fail(Widen(why.empty() ? std::string("No default upscaler model for this GPU. Choose a model file.") : why));
+            Fail(dvlog::Wide(why.empty() ? std::string("No default upscaler model for this GPU. Choose a model file.") : why));
             return false;
         }
         try {
             SelectSource(path, true);
         } catch (const dvtrt::TrtError& e) {
-            Fail(L"Default model " + path.filename().wstring() + L": " + Widen(e.what()));
+            Fail(L"Default model " + path.filename().wstring() + L": " + dvlog::Wide(e.what()));
             return false;
         }
         if (!onnx_) StartLoad({});
@@ -374,7 +366,7 @@ private:
         k.trtMinor = NV_TENSORRT_MINOR;
         k.minW = k.optW = k.maxW = shape.w;
         k.minH = k.optH = k.maxH = shape.h;
-        return EngineDirectory() / Widen(nire::EngineCacheName(k));
+        return EngineDirectory() / dvlog::Wide(nire::EngineCacheName(k));
     }
 
     bool EngineUsable(const fs::path& engine) const {
@@ -391,7 +383,7 @@ private:
         const fs::path onnx = source_;
         const fs::path engine = onnx_ ? CachedEnginePath(shape) : source_;
         const fs::path timingCache = EngineDirectory() /
-            Widen(nire::SafeFilePart(gpu_.name, 32) + ".sm" + std::to_string(gpu_.computeMajor) +
+            dvlog::Wide(nire::SafeFilePart(gpu_.name, 32) + ".sm" + std::to_string(gpu_.computeMajor) +
                   std::to_string(gpu_.computeMinor) + ".trt" + std::to_string(NV_TENSORRT_MAJOR) + "." +
                   std::to_string(NV_TENSORRT_MINOR) + ".timing.cache");
         const bool build = onnx_ && !EngineUsable(engine);
@@ -412,7 +404,7 @@ private:
                     o.profiles.push_back({"", dims, dims, dims}); // "" = the model's first input, whatever its name
                     dvtrt::BuildEngineFromOnnx(o, [&](const std::string& p) {
                         std::lock_guard<std::mutex> lock(job->mutex);
-                        job->progress = Widen(p);
+                        job->progress = dvlog::Wide(p);
                     });
                 }
                 {
@@ -424,11 +416,11 @@ private:
                 job->engine = std::move(loaded);
             } catch (const dvtrt::TrtError& e) {
                 std::lock_guard<std::mutex> lock(job->mutex);
-                job->error = Widen(e.what());
+                job->error = dvlog::Wide(e.what());
                 job->outOfMemory = e.OutOfMemory();
             } catch (const std::exception& e) {
                 std::lock_guard<std::mutex> lock(job->mutex);
-                job->error = Widen(e.what());
+                job->error = dvlog::Wide(e.what());
             }
             job->done = true;
         }).detach(); // a stage destroyed mid-build abandons the job; the engine file is written atomically
@@ -769,9 +761,9 @@ std::unique_ptr<INireStage> CreateNireStage(ID3D11Device* device, const NireSett
     try {
         return std::make_unique<NireStage>(device, settings);
     } catch (const dvtrt::TrtError& e) {
-        error = Widen(e.what());
+        error = dvlog::Wide(e.what());
     } catch (const std::exception& e) {
-        error = L"NIRE failed to start: " + Widen(e.what());
+        error = L"NIRE failed to start: " + dvlog::Wide(e.what());
     }
     return nullptr;
 }

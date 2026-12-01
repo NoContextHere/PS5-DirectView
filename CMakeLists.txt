@@ -163,6 +163,7 @@ endif()
 add_executable(RifePacingTests EXCLUDE_FROM_ALL tests/RifePacingTests.cpp)
 target_include_directories(RifePacingTests PRIVATE src)
 target_compile_features(RifePacingTests PRIVATE cxx_std_20)
+target_compile_definitions(RifePacingTests PRIVATE DV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(NireTests EXCLUDE_FROM_ALL tests/NireTests.cpp)
 target_include_directories(NireTests PRIVATE src)

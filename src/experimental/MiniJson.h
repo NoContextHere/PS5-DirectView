@@ -1,12 +1,16 @@
 #pragma once
-// Small JSON reader for the sidecar files next to models and engines
-// (*.nire.json, <engine>.json). It parses the whole JSON grammar into a tree,
-// so nested objects, escapes and key order can't confuse it the way a
-// find-the-key scraper can. Read-only, no allocations beyond the tree, and
+// Small JSON reader for every JSON file DirectView reads: the model sidecars
+// (*.nire.json, *.onnx.json), the engine sidecars (<engine>.json) and
+// models/manifest.json. It parses the whole JSON grammar into a tree, so
+// nested objects, escapes and key order can't confuse it the way a
+// find-the-key scraper can. No allocations beyond the tree, and
 // platform-neutral so it is unit-tested everywhere (tests/NireTests.cpp).
+// Quote() is the matching writer for the one file DirectView writes itself.
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -39,7 +43,27 @@ struct Value {
             if (it->first == key) return &it->second;
         return nullptr;
     }
+
+    // Typed member lookups. A missing key, a null, or a value of another type
+    // gives the fallback, so each reader decides what "absent" means.
+    std::string StringOr(std::string_view key, std::string fallback = {}) const {
+        const Value* v = Get(key);
+        return v && v->IsString() ? v->string : std::move(fallback);
+    }
+    double NumberOr(std::string_view key, double fallback) const {
+        const Value* v = Get(key);
+        return v && v->IsNumber() ? v->number : fallback;
+    }
 };
+
+// A whole number within +-1e9 (versions, sizes, counts). Returns false and
+// leaves `out` unchanged for anything else: missing, null, a string, 1.5, 1e300.
+inline bool ToInt(const Value* v, int& out) {
+    if (!v || !v->IsNumber() || !std::isfinite(v->number) || v->number != std::floor(v->number)) return false;
+    if (v->number < -1e9 || v->number > 1e9) return false;
+    out = static_cast<int>(v->number);
+    return true;
+}
 
 namespace detail {
 
@@ -230,6 +254,31 @@ private:
 inline bool Parse(std::string_view text, Value& out, std::string& error) {
     out = Value{};
     return detail::Parser(text).Run(out, error);
+}
+
+// `text` as a quoted JSON string. Bytes >= 0x80 pass through unchanged (the
+// text is UTF-8), so Parse(Quote(x)) gives back x for any input.
+inline std::string Quote(std::string_view text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20) {
+                    char esc[8];
+                    std::snprintf(esc, sizeof(esc), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+                    out += esc;
+                } else {
+                    out += c;
+                }
+        }
+    }
+    out += '"';
+    return out;
 }
 
 } // namespace minijson

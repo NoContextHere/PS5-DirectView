@@ -35,21 +35,10 @@ constexpr UINT_PTR kStatusTimer = 1;
 constexpr float kSharpLevels[] = {0.0f, 0.3f, 0.6f, 1.0f};
 constexpr wchar_t kRegistryKey[] = L"Software\\PS5DirectView";
 
-std::wstring NarrowToWide(const std::string& text) {
-    if (text.empty()) return {};
-    int count = MultiByteToWideChar(CP_UTF8, 0, text.c_str(),
-                                   static_cast<int>(text.size()), nullptr, 0);
-    if (count == 0) return std::wstring(text.begin(), text.end());
-    std::wstring output(static_cast<size_t>(count), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.c_str(),
-                        static_cast<int>(text.size()), output.data(), count);
-    return output;
-}
-
 // Writes the crash report and builds the text shown in the fatal-error box.
 std::wstring FatalErrorText(const char* what) {
     const std::wstring report = dvcrash::ReportFatal(what);
-    return NarrowToWide(what) + L"\n\nA crash report and dump were saved:\n" + report +
+    return dvlog::Wide(what ? what : "") + L"\n\nA crash report and dump were saved:\n" + report +
            L"\n\nSession log:\n" + dvlog::CurrentLogPath();
 }
 
