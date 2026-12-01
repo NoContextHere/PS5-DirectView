@@ -43,7 +43,7 @@ add_library(dvtrt STATIC
   ${DVTRT_DIR}/CudaUtil.h
   ${DVTRT_DIR}/EngineMeta.h ${DVTRT_DIR}/TrtEngine.h ${DVTRT_DIR}/TrtEngine.cpp
   ${DVTRT_DIR}/TrtBuilder.h ${DVTRT_DIR}/TrtBuilder.cpp
-  ${DVTRT_DIR}/D3D11CudaInterop.h ${DVTRT_DIR}/D3D11CudaInterop.cpp
+  ${DVTRT_DIR}/D3D11ApiLock.h ${DVTRT_DIR}/D3D11CudaInterop.h ${DVTRT_DIR}/D3D11CudaInterop.cpp
   ${DVTRT_DIR}/ImageKernels.h ${DVTRT_DIR}/ImageKernels.cu
 )
 target_compile_features(dvtrt PUBLIC cxx_std_20 PRIVATE cuda_std_17)
