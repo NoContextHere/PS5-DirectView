@@ -86,6 +86,11 @@ Per feature:
 | CMake option | `DIRECTVIEW_ENABLE_NIRE` (OFF) | `DIRECTVIEW_ENABLE_RIFE` (OFF) |
 | Backend hook-in | `src/experimental/nire/nire.cmake` appends to `PS5DV_EXPERIMENTAL_SRC` / `PS5DV_EXPERIMENTAL_LIBS` | `src/experimental/rife/rife.cmake`, same lists |
 | Renderer setter | `D3DRenderer::SetUpscaleStage` | `D3DRenderer::SetFrameGenStage` |
+| Engine cache + build (shared with the GPU self-check) | `nire/NireEngineCache.h` | `rife/RifeBackend.h`: `EngineCachePath()`, `BuildTensorRtEngine()` |
+
+The GPU self-check (`src/experimental/selfcheck/`, `PS5DirectView-SelfCheck.exe`,
+[GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)) builds and times both stages' default
+engines through those same functions, so it fills the app's engine cache.
 
 Lifecycle, all on the main thread (`App::ApplyExperimental` in `main.cpp`):
 

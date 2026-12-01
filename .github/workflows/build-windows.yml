@@ -19,7 +19,7 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Build tests
-        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests RendererFrameGenerationTests --parallel
+        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests RendererFrameGenerationTests SelfCheckTests --parallel
 
       - name: Input tests
         run: build\Release\InputTests.exe
@@ -47,6 +47,9 @@ jobs:
       # Microsoft Basic Render Driver (WARP); it checks correctness, not speed.
       - name: Renderer frame generation tests (D3D11)
         run: build\Release\RendererFrameGenerationTests.exe
+
+      - name: GPU self-check report tests
+        run: build\Release\SelfCheckTests.exe
 
       - name: Upload exe
         uses: actions/upload-artifact@v7

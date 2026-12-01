@@ -116,6 +116,10 @@ Full guide (models, export, build, first run, logs, what to measure): [docs/RIFE
   TensorRT 11.5 runtime with it and has the CUDA runtime built in, so the driver is all you install.
 - **Not measured yet.** No inference times, latency or stability numbers exist for either feature until
   someone runs them on real hardware. Treat any number you see as an estimate unless it came from your PC.
+- **Check your GPU in one step**: double-click `PS5DirectView-SelfCheck.exe` in the NVIDIA download. It
+  builds the TensorRT engines for your card's default NIRE and RIFE models (so the app starts them at once
+  afterwards), times them against the 30 and 60 fps budgets, and saves a report to send back
+  ([docs/GPU-SELF-CHECK.md](docs/GPU-SELF-CHECK.md)).
 
 ## The original features
 

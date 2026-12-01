@@ -304,6 +304,11 @@ switches RIFE off; nothing falls back silently.
 
 ## 9. What to measure (not done yet)
 
+Items 3 and 4 (engine build, VRAM, GPU time per model against the 15 / 7.5 ms
+budgets) are one command: `PS5DirectView-SelfCheck.exe` in the DirectView
+folder writes a report with them ([GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)).
+The rest needs a real signal.
+
 Run with a real PS5 signal at your target mode and report median / P95 / P99:
 
 1. **Model export check**: `validate_onnx.py` (PyTorch vs ONNX) passes.
