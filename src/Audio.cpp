@@ -1,4 +1,5 @@
 #include "Audio.h"
+#include "AudioSync.h"
 
 #include <initguid.h>
 #include <audioclient.h>
@@ -173,6 +174,10 @@ void AudioPassthrough::SetOutput(const std::wstring& id) {
     ++outputVersion_;
 }
 
+void AudioPassthrough::SetVideoSyncDelayMs(double ms) {
+    syncDelayMs_ = std::isfinite(ms) ? std::clamp(ms, 0.0, audiosync::kMaxDelayMs) : 0.0;
+}
+
 AudioPassthrough::AudioPassthrough() = default;
 
 AudioPassthrough::~AudioPassthrough() {
@@ -301,9 +306,12 @@ void AudioPassthrough::Worker(std::wstring videoLink) {
             auto ceilingFor = [&](size_t t) { return t * 2 + static_cast<size_t>(rate * 0.006); };
             ULONGLONG lastUnderrunTick = GetTickCount64();
 
-            std::vector<float> ring;      // interleaved, input channel layout
-            ring.reserve(static_cast<size_t>(rate) * inCh);
-            size_t readPos = 0;           // frames consumed from the front
+            // Captured audio waiting for the output. On top of the jitter
+            // cushion it can hold back extra audio so sound lines up with
+            // video that frame generation holds back (AudioSync.h). Splices
+            // fade over 3 ms.
+            audiosync::AudioDelayLine line;
+            line.Configure(inCh, static_cast<size_t>(rate * 0.003));
             bool buffering = true;        // refill to target after underrun
             unsigned underruns = 0, skips = 0;
 
@@ -332,15 +340,11 @@ void AudioPassthrough::Worker(std::wstring videoLink) {
                     DWORD flags = 0;
                     Check(captureClient->GetBuffer(&data, &frames, &flags, nullptr, nullptr),
                           "Capture GetBuffer");
-                    const size_t old = ring.size();
-                    ring.resize(old + static_cast<size_t>(frames) * inCh);
                     if (flags & AUDCLNT_BUFFERFLAGS_SILENT)
-                        std::fill(ring.begin() + old, ring.end(), 0.0f);
+                        line.AppendSilence(frames);
                     else {
-                        std::memcpy(ring.data() + old, data,
-                                    static_cast<size_t>(frames) * inCh * sizeof(float));
-                        for (size_t k = old; k < ring.size(); ++k)
-                            packetPeak = std::max(packetPeak, std::abs(ring[k]));
+                        line.Append(reinterpret_cast<const float*>(data), frames);
+                        packetPeak = std::max(packetPeak, line.PeakOfLast(frames));
                     }
                     Check(captureClient->ReleaseBuffer(frames), "Capture ReleaseBuffer");
                 }
@@ -349,13 +353,18 @@ void AudioPassthrough::Worker(std::wstring videoLink) {
 
                 UINT32 padding = 0;
                 Check(render->GetCurrentPadding(&padding), "Render padding");
-                size_t queued = ring.size() / inCh - readPos;
+                // Frame-generation sync: grow or shrink the held-back audio.
+                line.SetWantedHold(audiosync::MsToFrames(syncDelayMs_.load(), rate));
+                line.Update(buffering || padding == 0);
+                // The held-back frames are delay on purpose: the jitter
+                // logic below only looks at what may play now.
+                size_t queued = line.Available();
                 if (queued + padding > ceilingFor(target)) {
                     // Too far behind real time: skip ahead to the target.
                     const size_t excess = queued + padding - target;
-                    readPos += std::min(excess, queued);
+                    line.Skip(std::min(excess, queued));
                     ++skips;
-                    queued = ring.size() / inCh - readPos;
+                    queued = line.Available();
                 }
                 if (buffering && queued >= target) buffering = false;
 
@@ -365,33 +374,20 @@ void AudioPassthrough::Worker(std::wstring videoLink) {
                 if (n) {
                     BYTE* dst = nullptr;
                     Check(renderClient->GetBuffer(n, &dst), "Render GetBuffer");
-                    auto* out = reinterpret_cast<float*>(dst);
-                    const float* in = ring.data() + readPos * inCh;
-                    // Perceptual volume curve; muted writes silence.
+                    // Perceptual volume curve; muted writes silence. Stereo
+                    // into 5.1/7.1 keeps front L/R; mono fills all.
                     const float v = volume_.load();
                     const float gain = muted_.load() ? 0.0f : v * v;
-                    if (inCh == outCh && gain == 1.0f) {
-                        std::memcpy(out, in, static_cast<size_t>(n) * inCh * sizeof(float));
-                    } else {
-                        // Stereo into 5.1/7.1 keeps front L/R; mono fills all.
-                        for (UINT32 f = 0; f < n; ++f)
-                            for (unsigned c = 0; c < outCh; ++c)
-                                out[f * outCh + c] = gain * (inCh == 1 ? in[f] :
-                                    c < inCh ? in[f * inCh + c] : 0.0f);
-                    }
+                    line.Read(reinterpret_cast<float*>(dst), n, outCh, gain);
                     Check(renderClient->ReleaseBuffer(n, 0), "Render ReleaseBuffer");
-                    readPos += n;
                 } else if (!buffering && queued == 0 && padding == 0) {
                     buffering = true; // underrun: rebuild a bigger cushion
                     ++underruns;
                     target = std::min(target + step, maxTarget);
                     lastUnderrunTick = GetTickCount64();
                 }
-                // Compact the ring occasionally instead of every packet.
-                if (readPos > static_cast<size_t>(rate / 4)) {
-                    ring.erase(ring.begin(), ring.begin() + readPos * inCh);
-                    readPos = 0;
-                }
+                // Compact the queue occasionally instead of every packet.
+                line.Compact(static_cast<size_t>(rate / 4));
 
                 const ULONGLONG now = GetTickCount64();
                 if (now - lastCheck >= 1000) {
@@ -410,12 +406,16 @@ void AudioPassthrough::Worker(std::wstring videoLink) {
                     UINT32 pad = 0;
                     render->GetCurrentPadding(&pad);
                     const double ms = (capPeriod / 1e4) +
-                        (static_cast<double>(ring.size() / inCh - readPos) + pad) * 1000.0 / rate;
-                    wchar_t text[96]{};
+                        (static_cast<double>(line.Queued()) + pad) * 1000.0 / rate;
+                    const double syncMs = static_cast<double>(line.Hold()) * 1000.0 / rate;
+                    wchar_t sync[48]{};
+                    if (line.Hold())
+                        swprintf_s(sync, L", %.1f ms frame-gen sync", syncMs);
+                    wchar_t text[128]{};
                     if (underruns || skips)
-                        swprintf_s(text, L" (~%.0f ms, %u gaps, %u skips)", ms, underruns, skips);
+                        swprintf_s(text, L" (~%.0f ms%s, %u gaps, %u skips)", ms, sync, underruns, skips);
                     else
-                        swprintf_s(text, L" (~%.0f ms)", ms);
+                        swprintf_s(text, L" (~%.0f ms%s)", ms, sync);
                     SetStatus(L"Audio: " + route + text);
                 }
             }

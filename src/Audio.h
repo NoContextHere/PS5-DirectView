@@ -33,6 +33,11 @@ public:
     void SetVolume(float volume) { volume_ = volume; } // 0..1
     void SetMuted(bool muted) { muted_ = muted; }
     float Peak() const { return peak_.load(); }
+    // Extra audio delay to match video held back by frame generation, in ms
+    // (0 = none, clamped to audiosync::kMaxDelayMs). Applied with a short
+    // fade by the worker; see AudioSync.h.
+    void SetVideoSyncDelayMs(double ms);
+    double VideoSyncDelayMs() const { return syncDelayMs_.load(); }
 
 
 private:
@@ -51,4 +56,5 @@ private:
     std::atomic<float> volume_{1.0f};
     std::atomic<bool> muted_{false};
     std::atomic<float> peak_{0.0f};
+    std::atomic<double> syncDelayMs_{0.0};
 };

@@ -1,4 +1,5 @@
 #include "Audio.h"
+#include "AudioSync.h"
 #include "Capture.h"
 #include "CrashHandler.h"
 #include "Diagnostics.h"
@@ -190,6 +191,7 @@ Settings LoadSettings() {
     s.rife.sceneChangeFallback = LoadDword(L"RifeSceneFallback", 1) != 0;
     s.rife.protectStatic = LoadDword(L"RifeProtectStatic", 1) != 0;
     s.rife.showTimings = LoadDword(L"RifeShowTimings", 1) != 0;
+    s.rife.syncAudio = LoadDword(L"RifeSyncAudio", 0) != 0;
     s.rife.Clamp();
     return s;
 }
@@ -229,6 +231,7 @@ void SaveSettings(const Settings& s) {
     SaveDword(L"RifeSceneFallback", s.rife.sceneChangeFallback);
     SaveDword(L"RifeProtectStatic", s.rife.protectStatic);
     SaveDword(L"RifeShowTimings", s.rife.showTimings);
+    SaveDword(L"RifeSyncAudio", s.rife.syncAudio);
 }
 
 // Keeps Windows from parking this process on efficiency cores / low clocks,
@@ -497,12 +500,14 @@ private:
         settings_.nire.Clamp();
         settings_.rife.Clamp();
         LOG_INFO("exp", "Experimental settings: NIRE %s (model \"%s\", output size %d, tiles mode %d size %d overlap %d, "
-                 "temporal %d) | RIFE %s (model \"%s\", backend %d, x%d, pacing %d, scene fallback %d, protect still %d)",
+                 "temporal %d) | RIFE %s (model \"%s\", backend %d, x%d, pacing %d, scene fallback %d, protect still %d, "
+                 "audio sync %d)",
                  settings_.nire.enabled ? "ON" : "off", dvlog::Utf8(settings_.nire.enginePath).c_str(),
                  settings_.nire.outputSize, settings_.nire.tileMode, settings_.nire.tileSize, settings_.nire.tileOverlap,
                  settings_.nire.temporal ? 1 : 0, settings_.rife.enabled ? "ON" : "off",
                  dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.multiplier,
-                 settings_.rife.pacing, settings_.rife.sceneChangeFallback ? 1 : 0, settings_.rife.protectStatic ? 1 : 0);
+                 settings_.rife.pacing, settings_.rife.sceneChangeFallback ? 1 : 0, settings_.rife.protectStatic ? 1 : 0,
+                 settings_.rife.syncAudio ? 1 : 0);
         SyncStage("nire", settings_.nire, nireStage_, nireError_,
                   [this](const NireSettings& s, std::wstring& error) {
                       return CreateNireStage(renderer_.Device(), s, error);
@@ -514,6 +519,21 @@ private:
                   },
                   [this](std::unique_ptr<IFrameGenStage> stage) { renderer_.SetFrameGenStage(std::move(stage)); });
         ApplyPicture();
+        UpdateAudioSync();
+    }
+
+    // "Delay audio to match" (RIFE card): holds the audio passthrough back as
+    // long as RIFE holds real frames back. Called once a second and whenever
+    // the Experimental settings change; switching off applies at once.
+    void UpdateAudioSync() {
+        double ms = 0.0;
+        if (settings_.rife.syncAudio && rifeStage_)
+            ms = audioSync_.Update(static_cast<double>(GetTickCount64()), rifeStage_->VideoDelayMs());
+        else
+            audioSync_.Reset();
+        if (ms != audio_.VideoSyncDelayMs())
+            LOG_INFO("audio", "Frame-generation sync: audio delayed by %.1f ms", ms);
+        audio_.SetVideoSyncDelayMs(ms);
     }
 
     static StageStatus IdleStatus(bool available, const std::wstring& error) {
@@ -683,6 +703,7 @@ private:
         info.nire = NireStatus();
         info.rife = RifeStatus();
         info.rifeOrtBackend = RifeOrtBackendAvailable();
+        info.audioSyncMs = audio_.VideoSyncDelayMs();
         return info;
     }
 
@@ -768,6 +789,7 @@ private:
         }
         if (ui_.SettingsOpen() && ++outputRefresh_ % 3 == 0) outputs_ = ListAudioOutputs();
         if (settingsDirty_) { SaveSettings(settings_); settingsDirty_ = false; }
+        UpdateAudioSync();
         rpStatus_ = remote_.Status();
         inputStats_ = input_.Stats();
         wchar_t title[160];
@@ -1272,6 +1294,7 @@ private:
     // Experimental stages are owned by the renderer; these are borrowed views.
     INireStage* nireStage_ = nullptr;
     IRifeStage* rifeStage_ = nullptr;
+    audiosync::AudioSyncFollower audioSync_; // RIFE real-frame hold -> audio delay
     std::wstring nireError_, rifeError_;
     bool rendererReady_ = false;
     bool fullscreen_ = false;

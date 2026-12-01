@@ -122,6 +122,10 @@ public:
     // Refresh rate of the monitor showing the window (0 = unknown). Decides
     // which output rates can be shown (e.g. 60 -> 120 needs a 120 Hz display).
     virtual void SetDisplayRefreshHz(double) {}
+    // How long real frames are held back right now compared with showing
+    // them on arrival, in ms (0 while passing frames through). The app can
+    // delay audio by the same amount ("Delay audio to match", AudioSync.h).
+    virtual double VideoDelayMs() const { return 0.0; }
     virtual void Reset() {}
     virtual StageStatus Status() const = 0;
 };

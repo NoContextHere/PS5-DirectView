@@ -73,6 +73,7 @@ struct UiInfo {
     // Experimental stages.
     StageStatus nire, rife;
     bool rifeOrtBackend = false; // RIFE's optional ONNX Runtime CUDA backend is compiled in
+    double audioSyncMs = 0;      // audio delay applied to match RIFE's real-frame hold
 };
 
 enum class UiCommand {

@@ -1403,6 +1403,18 @@ float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {
                              : L"Real frames are shown on time. With a slow GPU the AI frames flash by "
                                L"briefly and motion looks less even.",
                       kFaint, 18);
+        {
+            // Sound would otherwise arrive before the held-back picture.
+            std::wstring hint = L"Sound waits as long as real frames do (~17 ms at 30 fps)";
+            if (!s.audioEnabled) {
+                hint = L"Turn on HDMI audio passthrough to use this";
+            } else if (r.syncAudio && info.audioSyncMs > 0) {
+                wchar_t text[64];
+                swprintf_s(text, L"Sound waits %.1f ms, like the real frames", info.audioSyncMs);
+                hint = text;
+            }
+            y = ToggleRow(y, L"Delay audio to match", hint, r.syncAudio, changed);
+        }
         y = ToggleRow(y, L"Keep still HUD sharp", L"Uses the real image where nothing moves (HUD, subtitles)",
                       r.protectStatic, changed);
         y = ToggleRow(y, L"Scene-change fallback", L"Show the real frame on cuts instead of morphing",

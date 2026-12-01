@@ -234,6 +234,14 @@ public:
         cadence_ = {};
     }
 
+    double VideoDelayMs() const override {
+        // Only while frames are really being generated: in pass-through (still
+        // picture, unsupported rate, engine building, error) nothing waits.
+        if (!error_.empty() || !backend_ || !fallback_.empty() ||
+            cadence_.kind == rife::CadenceKind::PassThrough) return 0.0;
+        return pacer_.RealDelayMs();
+    }
+
     StageStatus Status() const override {
         StageStatus st;
         st.available = true;

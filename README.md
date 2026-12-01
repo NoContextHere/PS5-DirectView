@@ -99,7 +99,9 @@ What you need to know:
   and static pictures always. Scene cuts and late frames show the real image instead of a bad midpoint.
 - Still HUD, text and crosshairs are kept from the real frames so they don't wobble.
 - RIFE and the original 30-in-60 shader interpolator are mutually exclusive; the shader stays the default.
-- Audio isn't delayed to match.
+- Sound arrives before the held-back picture unless you turn on **Delay audio to match** in the RIFE card
+  (off by default). It holds the HDMI audio passthrough back by exactly as long as RIFE holds real frames
+  (about 17 ms at 30 fps, a little more with Smooth pacing) and follows it while RIFE runs.
 
 Full guide (models, export, build, first run, logs, what to measure): [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).
 
@@ -267,6 +269,7 @@ src/CrashHandler.*      minidumps, crash/hang reports, watchdog
 src/Diagnostics.*       startup environment report, VRAM / RAM probes
 src/experimental/       stage interfaces, NIRE and RIFE stages, shared TensorRT runtime
 src/Audio.*             WASAPI passthrough
+src/AudioSync.h         audio delay line + frame-generation audio sync (unit-tested)
 src/InputManager.*      input thread: Raw Input, capture/release, key bindings
 src/MouseTranslator.*   mouse speed -> right stick maths
 src/RemotePlayClient.*  find / wake / pair / connect / reconnect, input-only session
