@@ -102,68 +102,16 @@ std::filesystem::path MetaPathFor(const std::filesystem::path& engine) {
     return p;
 }
 
-namespace {
-std::string JsonEscape(const std::string& s) {
-    std::string out;
-    for (char c : s) {
-        if (c == '"' || c == '\\') { out += '\\'; out += c; }
-        else if (static_cast<unsigned char>(c) < 0x20) out += ' ';
-        else out += c;
-    }
-    return out;
-}
-// Tiny reader for the flat sidecar we write ourselves; not a general JSON parser.
-bool FindValue(const std::string& text, const std::string& key, std::string& out) {
-    auto k = text.find("\"" + key + "\"");
-    if (k == std::string::npos) return false;
-    auto colon = text.find(':', k);
-    if (colon == std::string::npos) return false;
-    auto i = text.find_first_not_of(" \t\r\n", colon + 1);
-    if (i == std::string::npos) return false;
-    if (text[i] == '"') {
-        std::string v;
-        for (++i; i < text.size() && text[i] != '"'; ++i) {
-            if (text[i] == '\\' && i + 1 < text.size()) ++i;
-            v += text[i];
-        }
-        out = v;
-    } else {
-        auto end = text.find_first_of(",}\r\n", i);
-        out = text.substr(i, end - i);
-    }
-    return true;
-}
-int ToInt(const std::string& s) { try { return std::stoi(s); } catch (...) { return 0; } }
-} // namespace
-
 bool ReadEngineMeta(const std::filesystem::path& engine, EngineMeta& out) {
     std::ifstream in(MetaPathFor(engine), std::ios::binary);
     if (!in) return false;
     std::stringstream ss; ss << in.rdbuf();
-    const std::string text = ss.str();
-    std::string v;
-    if (!FindValue(text, "tensorrt_major", v)) return false;
-    out.trtMajor = ToInt(v);
-    if (FindValue(text, "tensorrt_minor", v)) out.trtMinor = ToInt(v);
-    if (FindValue(text, "tensorrt_patch", v)) out.trtPatch = ToInt(v);
-    if (FindValue(text, "compute_major", v)) out.computeMajor = ToInt(v);
-    if (FindValue(text, "compute_minor", v)) out.computeMinor = ToInt(v);
-    if (FindValue(text, "gpu_name", v)) out.gpuName = v;
-    if (FindValue(text, "source", v)) out.source = v;
-    return true;
+    return ParseEngineMeta(ss.str(), out);
 }
 
 void WriteEngineMeta(const std::filesystem::path& engine, const EngineMeta& m) {
     std::ofstream out(MetaPathFor(engine), std::ios::binary | std::ios::trunc);
-    out << "{\n"
-        << "  \"tensorrt_major\": " << m.trtMajor << ",\n"
-        << "  \"tensorrt_minor\": " << m.trtMinor << ",\n"
-        << "  \"tensorrt_patch\": " << m.trtPatch << ",\n"
-        << "  \"compute_major\": " << m.computeMajor << ",\n"
-        << "  \"compute_minor\": " << m.computeMinor << ",\n"
-        << "  \"gpu_name\": \"" << JsonEscape(m.gpuName) << "\",\n"
-        << "  \"source\": \"" << JsonEscape(m.source) << "\"\n"
-        << "}\n";
+    out << FormatEngineMeta(m);
 }
 
 std::string CheckEngineCompatible(const EngineMeta& meta, const GpuInfo& gpu) {
