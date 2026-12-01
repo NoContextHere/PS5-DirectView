@@ -282,10 +282,11 @@ inline std::optional<Pick> PickDefault(const Manifest& m, const std::string& kin
 }
 
 // Reads the manifests in `dirs` in order and returns the first default found,
-// as an absolute path. Empty path + `why` when there is none.
+// as an absolute path. Empty path + `why` when there is none. `name` gets the
+// model's display name from the manifest.
 inline std::filesystem::path FindDefaultModel(const std::vector<std::filesystem::path>& dirs, const std::string& kind,
                                               const GpuDesc& gpu, int frameWidth, int frameHeight, std::string& why,
-                                              std::string* reason = nullptr) {
+                                              std::string* reason = nullptr, std::string* name = nullptr) {
     const GpuTier tier = ClassifyGpu(gpu);
     std::string firstWhy;
     for (const auto& dir : dirs) {
@@ -309,6 +310,7 @@ inline std::filesystem::path FindDefaultModel(const std::vector<std::filesystem:
                                 err);
         if (pick) {
             if (reason) *reason = pick->reason + ". " + tier.reason;
+            if (name) *name = pick->name;
             return (dir / std::filesystem::path(pick->file)).lexically_normal();
         }
         if (firstWhy.empty()) firstWhy = err;

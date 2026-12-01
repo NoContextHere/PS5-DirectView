@@ -27,6 +27,7 @@
 
 #include "NireStage.h"
 #include "NireDefaultModel.h"
+#include "NireEngineCache.h"
 #include "NireKernels.h"
 #include "NireModelInfo.h"
 #include "NireTiling.h"
@@ -346,34 +347,7 @@ private:
 
     int TileSide() const { return std::max(align_, settings_.tileSize - settings_.tileSize % align_); }
 
-    fs::path EngineDirectory() const {
-        const fs::path data = dvlog::DataDirectory();
-        return data.empty() ? source_.parent_path() : data / L"nire" / L"engines";
-    }
-
-    fs::path CachedEnginePath(Shape shape) const {
-        nire::EngineCacheKey k;
-        k.modelStem = PathUtf8(source_.stem());
-        k.modelPath = PathUtf8(source_);
-        std::error_code ec;
-        k.modelBytes = static_cast<std::uint64_t>(fs::file_size(source_, ec));
-        const auto written = fs::last_write_time(source_, ec);
-        if (!ec) k.modelWriteTime = static_cast<std::int64_t>(written.time_since_epoch().count());
-        k.gpuName = gpu_.name;
-        k.computeMajor = gpu_.computeMajor;
-        k.computeMinor = gpu_.computeMinor;
-        k.trtMajor = NV_TENSORRT_MAJOR;
-        k.trtMinor = NV_TENSORRT_MINOR;
-        k.minW = k.optW = k.maxW = shape.w;
-        k.minH = k.optH = k.maxH = shape.h;
-        return EngineDirectory() / dvlog::Wide(nire::EngineCacheName(k));
-    }
-
-    bool EngineUsable(const fs::path& engine) const {
-        if (!fs::exists(engine)) return false;
-        dvtrt::EngineMeta meta;
-        return dvtrt::ReadEngineMeta(engine, meta) && dvtrt::CheckEngineCompatible(meta, gpu_).empty();
-    }
+    fs::path CachedEnginePath(Shape shape) const { return nire::CachedEnginePath(source_, gpu_, shape.w, shape.h); }
 
     // shape: input size to build for (ONNX sources); ignored for .engine files.
     void StartLoad(Shape shape) {
@@ -382,27 +356,16 @@ private:
         job_ = job;
         const fs::path onnx = source_;
         const fs::path engine = onnx_ ? CachedEnginePath(shape) : source_;
-        const fs::path timingCache = EngineDirectory() /
-            dvlog::Wide(nire::SafeFilePart(gpu_.name, 32) + ".sm" + std::to_string(gpu_.computeMajor) +
-                  std::to_string(gpu_.computeMinor) + ".trt" + std::to_string(NV_TENSORRT_MAJOR) + "." +
-                  std::to_string(NV_TENSORRT_MINOR) + ".timing.cache");
-        const bool build = onnx_ && !EngineUsable(engine);
+        const fs::path timingCache = nire::TimingCachePath(source_, gpu_); // shared by all NIRE engines on this GPU
+        const bool build = onnx_ && !nire::EngineUsable(engine, gpu_);
         const int device = cudaDevice_;
         LOG_INFO("nire", "%s %s for input %dx%d", build ? "Building" : "Loading", PathUtf8(engine).c_str(), shape.w, shape.h);
         std::thread([job, onnx, engine, timingCache, device, build, shape] {
             try {
                 cudaSetDevice(device);
                 if (build) {
-                    dvtrt::BuildOptions o;
-                    o.onnx = onnx;
-                    o.engine = engine;
-                    o.timingCache = timingCache; // shared by all NIRE engines on this GPU: rebuilds take seconds
-                    o.device = device;
-                    // Exact shape (min = opt = max): the fastest kernels for this size and the
-                    // least activation memory. Another capture size simply gets its own engine.
-                    const nvinfer1::Dims4 dims{1, 3, shape.h, shape.w};
-                    o.profiles.push_back({"", dims, dims, dims}); // "" = the model's first input, whatever its name
-                    dvtrt::BuildEngineFromOnnx(o, [&](const std::string& p) {
+                    // Exact-shape engine, the same file the GPU self-check builds (NireEngineCache.h).
+                    nire::BuildEngine(onnx, engine, timingCache, device, shape.w, shape.h, [&](const std::string& p) {
                         std::lock_guard<std::mutex> lock(job->mutex);
                         job->progress = dvlog::Wide(p);
                     });

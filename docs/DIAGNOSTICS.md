@@ -11,6 +11,7 @@ NIRE / RIFE) can be diagnosed from files instead of guesswork.
 | Session logs | `%LOCALAPPDATA%\PS5DirectView\logs\DirectView-<date>_<time>.log` (newest 20 kept) |
 | Crash dumps + reports | `%LOCALAPPDATA%\PS5DirectView\crashes\crash-<date>_<time>.dmp` and `.txt` |
 | Hang reports | same folder, `hang-<date>_<time>.dmp` and `.txt` |
+| GPU self-check reports | `%LOCALAPPDATA%\PS5DirectView\selfcheck\GPU-SelfCheck-<date>_<time>.txt` ([GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)) |
 
 Paste `%LOCALAPPDATA%\PS5DirectView` into the Explorer address bar to get
 there. In the app, **F9** opens the log folder with the current log selected.
@@ -141,5 +142,7 @@ whose last lines show what was happening.
 ## Sending logs for help
 
 Zip the newest `.log` from `logs\` and, after a crash, the matching
-`crash-*.txt` (and `.dmp` if asked). Logs contain device names, file paths and
+`crash-*.txt` (and `.dmp` if asked). For NIRE or RIFE speed questions, also
+send the report from `PS5DirectView-SelfCheck.exe` (`selfcheck\` next to
+`logs\`, see [GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)). Logs contain device names, file paths and
 your PS5's LAN address, but no pairing keys or PINs.
