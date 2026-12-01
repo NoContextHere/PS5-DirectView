@@ -1,7 +1,6 @@
 #include "Log.h"
 
 #include <atomic>
-#include <climits>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -167,8 +166,8 @@ void PruneOldLogs(const fs::path& dir) {
     std::error_code ec;
     std::vector<fs::path> logs;
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
-        const auto name = entry.path().filename().wstring(); // string() throws on names outside the ANSI code page
-        if (name.rfind(L"DirectView-", 0) == 0 && entry.path().extension() == L".log")
+        const auto name = entry.path().filename().string();
+        if (name.rfind("DirectView-", 0) == 0 && entry.path().extension() == ".log")
             logs.push_back(entry.path());
     }
     if (logs.size() < static_cast<std::size_t>(kKeepLogs)) return;
@@ -178,43 +177,15 @@ void PruneOldLogs(const fs::path& dir) {
 
 } // namespace
 
-// Flags are 0 on purpose: with MB_ERR_INVALID_CHARS / WC_ERR_INVALID_CHARS
-// Windows fails the whole string on one bad sequence; without them it puts
-// U+FFFD in its place, which is what a log line or a status message wants.
-std::string Utf8(std::wstring_view text) {
-    if (text.empty()) return {};
-    if (text.size() <= static_cast<std::size_t>(INT_MAX)) {
-        const int len = static_cast<int>(text.size());
-        const int count = WideCharToMultiByte(CP_UTF8, 0, text.data(), len, nullptr, 0, nullptr, nullptr);
-        if (count > 0) {
-            std::string out(static_cast<std::size_t>(count), '\0');
-            if (WideCharToMultiByte(CP_UTF8, 0, text.data(), len, out.data(), count, nullptr, nullptr) == count)
-                return out;
-        }
-    }
-    std::string out; // conversion failed: keep what is plain ASCII
-    out.reserve(text.size());
-    for (const wchar_t c : text) out += c < 0x80 ? static_cast<char>(c) : '?';
+std::string Utf8(const wchar_t* text) {
+    if (!text || !*text) return {};
+    const int len = static_cast<int>(wcslen(text));
+    const int count = WideCharToMultiByte(CP_UTF8, 0, text, len, nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(count > 0 ? count : 0), '\0');
+    if (count > 0) WideCharToMultiByte(CP_UTF8, 0, text, len, out.data(), count, nullptr, nullptr);
     return out;
 }
-std::string Utf8(const wchar_t* text) { return text ? Utf8(std::wstring_view(text)) : std::string(); }
-
-std::wstring Wide(std::string_view text) {
-    if (text.empty()) return {};
-    if (text.size() <= static_cast<std::size_t>(INT_MAX)) {
-        const int len = static_cast<int>(text.size());
-        const int count = MultiByteToWideChar(CP_UTF8, 0, text.data(), len, nullptr, 0);
-        if (count > 0) {
-            std::wstring out(static_cast<std::size_t>(count), L'\0');
-            if (MultiByteToWideChar(CP_UTF8, 0, text.data(), len, out.data(), count) == count) return out;
-        }
-    }
-    std::wstring out; // conversion failed: keep what is plain ASCII
-    out.reserve(text.size());
-    for (const char c : text)
-        out += static_cast<unsigned char>(c) < 0x80 ? static_cast<wchar_t>(c) : L'\xFFFD';
-    return out;
-}
+std::string Utf8(const std::wstring& text) { return Utf8(text.c_str()); }
 
 bool Enabled(Level level) noexcept {
     return static_cast<int>(level) <= S().level.load(std::memory_order_relaxed);

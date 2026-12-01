@@ -5,11 +5,6 @@
 //  * The engine and its execution context are created once and reused.
 //  * Device buffers are allocated once per shape and reused every frame.
 //  * Enqueue() only queues work on the stream. It never synchronises.
-//  * After one plain run per input shape, inference is captured once as a
-//    CUDA graph and replayed with a single launch per run (less CPU launch
-//    work, no gaps between kernels). Any capture problem falls back to plain
-//    enqueueV3 for that engine, logged once; DIRECTVIEW_TRT_CUDA_GRAPH=0
-//    turns graphs off.
 //  * Every failure becomes a dvtrt::TrtError with a message a user can act on.
 //
 // TensorRT 11 networks are always strongly typed, so the precision of an
@@ -18,7 +13,6 @@
 // unpack kernels.
 
 #include "CudaUtil.h"
-#include "EngineMeta.h"
 
 #include <NvInferRuntime.h>
 
@@ -54,7 +48,15 @@ struct GpuInfo {
 };
 GpuInfo QueryGpu(int device);
 
-// "<engine>.json" sidecar (EngineMeta.h has the format).
+// Engines are not portable between TensorRT versions or GPU architectures.
+// The builder writes this sidecar next to every engine ("<engine>.json") so a
+// mismatch can be explained before TensorRT fails with an opaque error.
+struct EngineMeta {
+    int trtMajor = 0, trtMinor = 0, trtPatch = 0;
+    int computeMajor = 0, computeMinor = 0;
+    std::string gpuName;
+    std::string source;      // ONNX path the engine was built from
+};
 std::filesystem::path MetaPathFor(const std::filesystem::path& engine);
 bool ReadEngineMeta(const std::filesystem::path& engine, EngineMeta& out);
 void WriteEngineMeta(const std::filesystem::path& engine, const EngineMeta& meta);
@@ -99,16 +101,8 @@ public:
     // own kernels on Stream().
     void* TensorBuffer(const std::string& name);
 
-    // Queues inference on the stream. Does not wait. Replays a CUDA graph
-    // when one is captured for the current shapes (see the top of the file).
+    // Queues inference on the stream. Does not wait.
     void Enqueue();
-
-    // CUDA graph replay; on unless DIRECTVIEW_TRT_CUDA_GRAPH=0. Turning it off
-    // drops a captured graph.
-    void SetGraphsEnabled(bool enabled);
-    // How runs are launched right now, for logs and the self-check report:
-    // "CUDA graph", "enqueueV3 (warming up)", "enqueueV3 (CUDA graph off ...)".
-    std::string LaunchMode() const;
 
     cudaStream_t Stream() const { return stream_.Get(); }
     int Device() const { return device_; }
@@ -118,9 +112,6 @@ public:
 
 private:
     void AllocateBuffers();
-    void TryCaptureGraph();
-    void DropGraph();
-    void GraphFailed(const std::string& why);
 
     int device_ = 0;
     struct Rt;  // TensorRT objects, destroyed in the right order
@@ -130,11 +121,6 @@ private:
     struct Binding { dvtrt::DeviceBuffer owned; };
     std::vector<Binding> bindings_;
     bool shapesDirty_ = true;
-    // CUDA graph replay (Enqueue).
-    cudaGraphExec_t graph_ = nullptr; // captured for the current shapes and buffers
-    bool graphsEnabled_ = true;
-    bool warmedUp_ = false;           // one plain enqueueV3 since the shapes were set
-    std::string graphFailure_;        // non-empty: graphs are off for this engine, and why
 };
 
 } // namespace dvtrt

@@ -4,7 +4,6 @@
 #include <stdexcept>
 #include <vector>
 #include <chrono>
-#include <string>
 
 unsigned width=256,height=128;
 
@@ -38,25 +37,11 @@ int main(int argc,char**) {
     CoInitializeEx(nullptr,COINIT_MULTITHREADED); MFStartup(MF_VERSION);
     HWND window=CreateWindowExW(0,L"STATIC",L"DirectView render test",WS_OVERLAPPEDWINDOW,
         0,0,512,256,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
-    HWND window60=nullptr;
     int result=0;
     try {
-        // 30 fps game in a 60 Hz capture: odd capture frames bring a new game
-        // frame (moved 8 px), even ones repeat it. The detector needs a few
-        // frames (plus GPU readback) to lock before midpoints appear.
-        auto shiftOf=[](unsigned s){ return 8*int((s+1)/2); };
         D3DRenderer r; r.Initialize(window); r.SetVSync(false); r.SetFrameGeneration(true);
-        bool early=false;
-        for(unsigned s=1;s<=6;++s) { r.Render(frame(s,shiftOf(s))); early|=D3DRendererTestAccess::Generated(r); }
-        check(!early,"generated before the 30-in-60 detector locked");
-        bool wrongParity=false;
-        for(unsigned s=7;s<=20;++s) {
-            r.Render(frame(s,shiftOf(s)));
-            if(D3DRendererTestAccess::Generated(r) && s%2==0) wrongParity=true;
-        }
-        check(!wrongParity,"midpoint generated on a repeated capture frame");
-        const unsigned last=21; const int shift=shiftOf(last), prior=shiftOf(last-1);
-        auto sample=frame(last,shift);
+        r.Render(frame(1,0)); r.Render(frame(2,0));
+        auto sample=frame(3,8);
         const auto started=std::chrono::steady_clock::now();
         r.Render(sample);
         check(D3DRendererTestAccess::Generated(r),"midpoint was not generated");
@@ -71,66 +56,22 @@ int main(int argc,char**) {
         check(SUCCEEDED(ctx->Map(read.Get(),0,D3D11_MAP_READ,0,&m)),"readback map");
         double generatedError=0,endpointError=0; int count=0;
         for(int y=24;y<104;++y) for(int x=40;x<216;++x) for(int c=0;c<3;++c) {
-            const int expected=pattern(x-(shift+prior)/2,y,c);
+            const int expected=pattern(x-4,y,c);
             const auto* row=static_cast<const BYTE*>(m.pData)+y*m.RowPitch;
             generatedError+=std::abs(int(row[x*4+c])-expected);
-            endpointError+=std::abs(int(pattern(x-shift,y,c))-expected); ++count;
+            endpointError+=std::abs(int(pattern(x-8,y,c))-expected); ++count;
         }
         ctx->Unmap(read.Get(),0);
-        printf("%ux%u midpoint render + synchronous readback: %.2f ms\n",
+        printf("%ux%u first midpoint render + synchronous readback: %.2f ms (includes allocation)\n",
             width,height,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count());
         printf("Generated midpoint MAE %.3f vs endpoint MAE %.3f (8-bit levels)\n",generatedError/count,endpointError/count);
         check(generatedError<endpointError*0.65,"motion midpoint does not improve position accuracy");
-        check(r.BuiltinInterpolationStatus()==std::wstring(L"30 fps game found: generating 60 fps."),"status line");
-        r.Render(frame(last+1,shift)); check(!D3DRendererTestAccess::Generated(r),"repeat must present the real frame");
-        r.Render(frame(last+4,shift+16)); check(!D3DRendererTestAccess::Generated(r),"gap must not interpolate across it");
-
-        // A 60 fps game: every capture frame is new, so nothing is generated.
-        // A window holds one flip-model swap chain, so this renderer gets its own.
-        window60=CreateWindowExW(0,L"STATIC",L"DirectView render test 60",WS_OVERLAPPEDWINDOW,
-            0,0,512,256,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
-        check(window60!=nullptr,"second test window");
-        D3DRenderer sixty; sixty.Initialize(window60); sixty.SetVSync(false); sixty.SetFrameGeneration(true);
-        bool generated60=false;
-        for(unsigned s=1;s<=40;++s) { sixty.Render(frame(s,4*int(s))); generated60|=D3DRendererTestAccess::Generated(sixty); }
-        check(!generated60,"a 60 fps game was interpolated");
-        check(sixty.BuiltinInterpolationStatus()==std::wstring(L"The game runs at 60 fps: passing frames through."),
-              "60 fps status line");
-
-        // A frame generation stage (RIFE) that asks for 30-in-60 measurements
-        // gets them from the renderer: new game frames (odd) change, repeats
-        // (even) don't, and nothing is measured across a capture gap.
-        struct PhaseStage : IFrameGenStage {
-            std::vector<std::pair<std::uint64_t,double>> got;
-            bool OnFrame(ID3D11DeviceContext*,const StageFrame&,const StagePresentFn&) override { return false; }
-            bool WantsPhaseMeasurements() const override { return true; }
-            void OnPhaseMeasurement(std::uint64_t s,double d) override { got.emplace_back(s,d); }
-            StageStatus Status() const override { return {}; }
-        };
-        auto stageOwned=std::make_unique<PhaseStage>(); PhaseStage* stage=stageOwned.get();
-        r.SetFrameGeneration(false); r.SetFrameGenStage(std::move(stageOwned));
-        for(unsigned s=101;s<=112;++s) r.Render(frame(s,shiftOf(s)));
-        r.Render(frame(115,shiftOf(115))); // gap: 113 and 114 never arrive
-        for(unsigned s=116;s<=124;++s) r.Render(frame(s,shiftOf(s)));
-        check(stage->got.size()>=12,"stage got too few phase measurements");
-        std::uint64_t lastSeq=0;
-        for(const auto& [s,d]:stage->got) {
-            check(s>lastSeq,"phase measurements out of order");
-            check(s!=101 && s!=115,"measured across a capture gap");
-            check(s%2 ? d>1.0 : d<0.05,"phase measurement does not match the content");
-            lastSeq=s;
-        }
-        printf("Stage phase measurements: %zu, last sequence %llu\n",stage->got.size(),
-               static_cast<unsigned long long>(lastSeq));
-        check(!D3DRendererTestAccess::Generated(r),"built-in interpolator ran next to a stage");
-        r.SetFrameGenStage(nullptr);
-        r.SetFrameGeneration(true);
-
+        r.Render(frame(4,8)); check(!D3DRendererTestAccess::Generated(r),"duplicate must present real endpoint");
+        r.Render(frame(7,16)); check(!D3DRendererTestAccess::Generated(r),"gap must reseed");
         r.SetFsrUpscaling(true); r.Resize(512,256); r.Redraw();
-        r.SetFrameGeneration(false); r.Render(frame(last+5,shift+16));
+        r.SetFrameGeneration(false); r.Render(frame(8,16));
         check(!D3DRendererTestAccess::Generated(r),"disabled mode generated a frame");
         puts("D3D11 motion interpolation and FSR presentation smoke tests passed");
     } catch(const std::exception& e) { fprintf(stderr,"FAIL: %s\n",e.what()); result=1; }
-    if (window60) DestroyWindow(window60);
     DestroyWindow(window); MFShutdown(); CoUninitialize(); return result;
 }

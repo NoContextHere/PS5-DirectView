@@ -119,26 +119,9 @@ public:
     // capture event. When it fires the app calls OnPacingTimer().
     virtual HANDLE PacingTimer() const { return nullptr; }
     virtual void OnPacingTimer(ID3D11DeviceContext*, const StagePresentFn&) {}
-    // Optional background GPU work: an auto-reset event the stage's worker
-    // thread signals when a job finishes. The main loop waits on it next to
-    // the capture event and calls OnWorkDone(), which presents whatever the
-    // finished work made ready. Null = the stage does its work synchronously.
-    virtual HANDLE WorkEvent() const { return nullptr; }
-    virtual void OnWorkDone(ID3D11DeviceContext*, const StagePresentFn&) {}
     // Refresh rate of the monitor showing the window (0 = unknown). Decides
     // which output rates can be shown (e.g. 60 -> 120 needs a 120 Hz display).
     virtual void SetDisplayRefreshHz(double) {}
-    // Optional 30-in-60 detection input (FramePhase.h). While the stage
-    // returns true, the renderer compares each capture frame with the one
-    // before it on the GPU, before any upscale stage, and reports the mean
-    // luma change (0..255) a few frames later, oldest first. Skipped across
-    // capture gaps.
-    virtual bool WantsPhaseMeasurements() const { return false; }
-    virtual void OnPhaseMeasurement(std::uint64_t /*sequence*/, double /*meanDiff*/) {}
-    // How long real frames are held back right now compared with showing
-    // them on arrival, in ms (0 while passing frames through). The app can
-    // delay audio by the same amount ("Delay audio to match", AudioSync.h).
-    virtual double VideoDelayMs() const { return 0.0; }
     virtual void Reset() {}
     virtual StageStatus Status() const = 0;
 };

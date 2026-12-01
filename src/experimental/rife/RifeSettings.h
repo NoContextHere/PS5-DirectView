@@ -2,7 +2,7 @@
 
 // RIFE frame generation user settings. Rendered by the Experimental tab
 // (Ui::DrawExperimentalTab) and persisted in main.cpp under
-// HKCU\Software\PS5DirectView, values named Rife* (syncAudio: RifeSyncAudio). `enabled` is deliberately
+// HKCU\Software\PS5DirectView, values named Rife*. `enabled` is deliberately
 // not persisted: experimental stages start switched off on every launch.
 // RIFE and the built-in 30-in-60 shader interpolation are mutually exclusive.
 //
@@ -22,7 +22,6 @@ struct RifeSettings {
     bool sceneChangeFallback = true;
     bool protectStatic = true;    // keep still HUD/text pixels from the real frames
     bool showTimings = true;
-    bool syncAudio = false;       // delay the audio passthrough by the real-frame hold (AudioSync.h)
 
     void Clamp() {
         backend = std::clamp(backend, 0, 1);

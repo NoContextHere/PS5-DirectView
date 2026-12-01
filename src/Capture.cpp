@@ -697,7 +697,7 @@ void CaptureService::Worker(std::wstring link) {
     } catch (const std::exception& e) {
         const std::string msg(e.what());
         if (!stop_) LOG_ERROR("capture", "Capture failed: %s", msg.c_str());
-        SetStatus(dvlog::Wide(msg));
+        SetStatus(std::wstring(msg.begin(), msg.end()));
     }
     LOG_INFO("capture", "Capture thread exiting after %llu frames",
              static_cast<unsigned long long>(framesReceived_.load()));

@@ -22,11 +22,8 @@ public:
     void ResetVideo();
     void Render(const VideoFrame& frame);
     void Redraw();
-    void SetFrameGeneration(bool enabled);
+    void SetFrameGeneration(bool enabled) { if (frameGeneration_ != enabled) { frameGeneration_ = enabled; cadence_.Reset(); } }
     bool FrameGeneration() const { return frameGeneration_; }
-    // One line for the Experimental tab: what the built-in interpolator is
-    // doing with the current signal ("" while it is off or bypassed).
-    const wchar_t* BuiltinInterpolationStatus() const;
     void SetFsrUpscaling(bool enabled) { fsrUpscaling_ = enabled; }
     bool FsrUpscaling() const { return fsrUpscaling_; }
     using OverlayFn = std::function<void(ID2D1DeviceContext*, const D2D1_RECT_F& videoRect)>;
@@ -49,10 +46,6 @@ public:
     // Frame-generation pacing hook for the main loop's wait (null = none).
     HANDLE PacingTimer() const { return frameGenStage_ ? frameGenStage_->PacingTimer() : nullptr; }
     void OnPacingTimer();
-    // Frame-generation background work (RIFE inference on its own thread):
-    // the main loop waits on this event too (null = none).
-    HANDLE FrameGenWorkEvent() const { return frameGenStage_ ? frameGenStage_->WorkEvent() : nullptr; }
-    void OnFrameGenWorkDone();
 
     // CPU time spent on the render thread per stage, summed since the last
     // TakeTimings() (QueryPerformanceCounter, a few calls per frame). GPU
@@ -78,31 +71,6 @@ private:
     void Convert(ID3D11ShaderResourceView* view0, ID3D11ShaderResourceView* view1);
     void Present();
     void GenerateMidpoint();
-    void ResetBuiltinInterpolation();
-    // 30-in-60 detection (FramePhase.h) for the built-in interpolator, or
-    // for a frame generation stage that asks for it (RIFE).
-    struct PhaseReadback {
-        Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
-        std::uint64_t sequence = 0;
-        double samples = 0;
-        bool pending = false;
-        bool forStage = false; // result goes to frameGenStage_, not cadence_
-    };
-    static constexpr int kPhaseReadbacks = 4;
-    void MeasurePhase(std::uint64_t sequence, bool forStage);
-    bool ReadPhase(PhaseReadback& slot, bool wait);
-    void DropPhaseReadbacks();
-    void LogPhaseChange();
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> psPhaseDiff_;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> phaseDiffTexture_;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> phaseDiffTarget_;
-    PhaseReadback phaseReadback_[kPhaseReadbacks];
-    int phaseNext_ = 0;
-    int loggedPhase_ = -1;
-    bool builtinActive_ = false;
-    // Capture frame held in rgbTexture_ for the stage's measurements.
-    std::uint64_t stagePhaseSequence_ = 0;
-    bool stagePhaseHeld_ = false;
     void UpdateDisplayRefresh(bool force);
     Microsoft::WRL::ComPtr<ID3D11Texture2D> previousRgb_, motionTexture_, midpointTexture_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousView_, motionView_, midpointView_;

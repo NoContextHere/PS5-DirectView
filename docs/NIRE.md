@@ -30,7 +30,7 @@ RTX 2070 Super, and the full workflow from captures to a running engine.
 | Quality evaluation vs bilinear/bicubic on unseen sessions | Built (`evaluate.py`) |
 | In-app stage: CUDA/D3D11 interop, no CPU copies, at most one frame on the GPU, tiling, timings, drop count | Built (`src/experimental/nire/`) |
 | Trained weights | Shipped in the NVIDIA download (`models\nire`): NIRE small x2 (the default on light cards and on bigger captures) and NIRE base x2 (the default on medium and heavy cards), plus four ready-made upscalers from OpenModelDB to pick by hand ([MODELS.md](MODELS.md), "Extra models"). A model trained on your own game's captures can still do better. |
-| RTX 2070 Super benchmark numbers | **Not measured yet.** Needs your PC: `PS5DirectView-SelfCheck.exe` builds and times the default models and writes a report ([GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)). |
+| RTX 2070 Super benchmark numbers | **Not measured yet.** Needs your PC. |
 | NIRE-T1 (temporal) | Not built. Design notes below. |
 | INT8 | Not built. Notes below. |
 | HDR | Out of scope by decision: NIRE stays 8-bit SDR end to end, which keeps the path short. Dataset QC rejects HDR frames so they never reach training. |
@@ -42,11 +42,10 @@ hand-built models with known answers, and a CPU train -> resume -> FP32/FP16
 ONNX export -> ONNX Runtime check); the C++ tests (JSON and sidecar parsing,
 engine cache names, tiling, and a CPU run of the exact per-pixel resample code
 the GPU uses, which checks that tiles + resampling give the same image as one
-full-frame pass and write every output pixel exactly once). The NVIDIA release
-build compiles the whole stage, D3D11 interop included, with MSVC and nvcc 13.5
-against TensorRT 11.5 (kernels for `sm_75`, `sm_86`, `sm_89`, `sm_120`) and runs
-those C++ tests on Windows. Nothing has run on a GPU yet, so the first real run
-on your PC is the first end-to-end test. On a synthetic test
+full-frame pass and write every output pixel exactly once); and compile checks
+of the CUDA/TensorRT code against the TensorRT 11.5 headers and `nvcc -arch=sm_75`.
+The D3D11 interop and the stage could only be syntax-checked off Windows; the
+first real run on your PC is the first end-to-end test. On a synthetic test
 set a "small" model reached +1.9 dB PSNR over bilinear after 1,000 CPU steps,
 which shows the pipeline learns; it says nothing about game footage.
 
@@ -274,18 +273,17 @@ frames.
 
 ### 6. Run in DirectView
 
-Open **Experimental > NIRE**, pick the `.engine` or `.onnx`, and switch it on.
-The NVIDIA download has NIRE built in, with the TensorRT DLLs next to the exe.
-To build DirectView with NIRE yourself instead:
+Build DirectView with NIRE:
 
 ```
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDIRECTVIEW_ENABLE_NIRE=ON -DTENSORRT_ROOT=C:/TensorRT-11.x
 cmake --build build --config Release
 ```
 
-and copy TensorRT's DLLs (`nvinfer_11.dll`, `nvonnxparser_11.dll` and the
+Copy TensorRT's DLLs (`nvinfer_11.dll`, `nvonnxparser_11.dll` and the
 `nvinfer_builder_resource*.dll` files from `TensorRT/bin`) next to
-`PS5DirectView.exe`. The CUDA runtime is linked statically.
+`PS5DirectView.exe`. The CUDA runtime is linked statically. Then open
+**Experimental > NIRE**, pick the `.engine` or `.onnx`, and switch it on.
 With no model picked, DirectView uses the default model for your GPU if one is
 installed, and says so if none is.
 
@@ -310,12 +308,7 @@ Per frame, on the render thread (`src/experimental/nire/NireStage.cpp`):
    the model file says), in the model's channel order and value range. When
    the model needs sizes in multiples of 4 or 8, the input is padded by
    repeating the edge pixels (models handle that far better than black).
-4. The engine runs (context, buffers and weights created once). The first
-   run after a size change is a plain `enqueueV3`; from then on it is
-   captured once as a CUDA graph and replayed with a single launch, which
-   saves CPU launch work and the gaps between kernels. If the graph can't be
-   captured, the log says why and plain `enqueueV3` is used instead. Set the
-   environment variable `DIRECTVIEW_TRT_CUDA_GRAPH=0` to turn graphs off.
+4. `enqueueV3` runs the engine (context, buffers and weights created once).
 5. A kernel writes the result into the output texture, cropping the padding
    and resampling to the output size if needed; unmapping orders it before the
    present pass.

@@ -15,7 +15,7 @@ add_library(dvrife STATIC
   ${DVRIFE_DIR}/RifeStage.h ${DVRIFE_DIR}/RifeStage.cpp
   ${DVRIFE_DIR}/RifeBackend.h ${DVRIFE_DIR}/RifeBackend.cpp
   ${DVRIFE_DIR}/RifeKernels.h ${DVRIFE_DIR}/RifeKernels.cu
-  ${DVRIFE_DIR}/RifePacer.h ${DVRIFE_DIR}/RifeAsync.h ${DVRIFE_DIR}/RifeModelInfo.h
+  ${DVRIFE_DIR}/RifePacer.h ${DVRIFE_DIR}/RifeModelInfo.h
   ${DVRIFE_DIR}/RifeDefaultModel.h ${DVRIFE_DIR}/RifeDefaultModel.cpp
 )
 target_include_directories(dvrife PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${DVRIFE_DIR})

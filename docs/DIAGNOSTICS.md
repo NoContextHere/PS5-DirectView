@@ -11,7 +11,6 @@ NIRE / RIFE) can be diagnosed from files instead of guesswork.
 | Session logs | `%LOCALAPPDATA%\PS5DirectView\logs\DirectView-<date>_<time>.log` (newest 20 kept) |
 | Crash dumps + reports | `%LOCALAPPDATA%\PS5DirectView\crashes\crash-<date>_<time>.dmp` and `.txt` |
 | Hang reports | same folder, `hang-<date>_<time>.dmp` and `.txt` |
-| GPU self-check reports | `%LOCALAPPDATA%\PS5DirectView\selfcheck\GPU-SelfCheck-<date>_<time>.txt` ([GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)) |
 
 Paste `%LOCALAPPDATA%\PS5DirectView` into the Explorer address bar to get
 there. In the app, **F9** opens the log folder with the current log selected.
@@ -29,7 +28,7 @@ Each line: local time, seconds since start, level (`E`rror, `W`arning,
 `I`nfo, `V`erbose), subsystem, thread id, message.
 
 ```
-14:02:11.512 +    0.012 I app      [ 9120] PS5 DirectView 1.0.0 (built ...), release
+14:02:11.512 +    0.012 I app      [ 9120] PS5 DirectView 1.3.0 (built ...), release
 14:02:11.513 +    0.013 I env      [ 9120] GPU 0 (RENDER): NVIDIA GeForce RTX 2070 SUPER [NVIDIA 10DE:1E84 ...] VRAM 8031 MB, driver 32.0.15.xxxx (NVIDIA 5xx.xx)
 14:02:11.640 +    0.140 I capture  [ 4410] Device offers 34 native modes (best first):
 14:02:11.640 +    0.140 I capture  [ 4410]   [ 0] 1920x1080 @ 60.000 fps MJPG (score ...)
@@ -142,7 +141,5 @@ whose last lines show what was happening.
 ## Sending logs for help
 
 Zip the newest `.log` from `logs\` and, after a crash, the matching
-`crash-*.txt` (and `.dmp` if asked). For NIRE or RIFE speed questions, also
-send the report from `PS5DirectView-SelfCheck.exe` (`selfcheck\` next to
-`logs\`, see [GPU-SELF-CHECK.md](GPU-SELF-CHECK.md)). Logs contain device names, file paths and
+`crash-*.txt` (and `.dmp` if asked). Logs contain device names, file paths and
 your PS5's LAN address, but no pairing keys or PINs.

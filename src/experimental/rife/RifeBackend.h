@@ -36,8 +36,6 @@ public:
     virtual void Enqueue() = 0;              // queue inference on Stream(), no sync
     virtual cudaStream_t Stream() const = 0;
     virtual std::string Name() const = 0;    // shown as "backend in use"
-    // TensorRT: how runs are launched (dvtrt::TrtEngine::LaunchMode); empty otherwise.
-    virtual std::string LaunchMode() const { return {}; }
 };
 
 // IEEE half bits for a float (round to nearest even). Portable; used to

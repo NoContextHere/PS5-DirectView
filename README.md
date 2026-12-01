@@ -32,7 +32,7 @@ unzip it anywhere and run `PS5DirectView.exe`. Windows 10/11 x64 only.
 
 | Download | For |
 |---|---|
-| `PS5DirectView-<version>-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580+. NIRE and RIFE included, with the TensorRT runtime and the models. About 1.2 GB. |
+| `PS5DirectView-<version>-windows-x64-nvidia.zip` | NVIDIA GTX 16 / RTX 20 or newer (RTX 30, 40, 50), driver R580+. NIRE and RIFE included, with the TensorRT runtime and the models. About 1 GB. |
 | `PS5DirectView-<version>-windows-x64.zip` | Any other GPU. The same app without NIRE and RIFE. |
 
 ## What's new in this build
@@ -99,9 +99,7 @@ What you need to know:
   and static pictures always. Scene cuts and late frames show the real image instead of a bad midpoint.
 - Still HUD, text and crosshairs are kept from the real frames so they don't wobble.
 - RIFE and the original 30-in-60 shader interpolator are mutually exclusive; the shader stays the default.
-- Sound arrives before the held-back picture unless you turn on **Delay audio to match** in the RIFE card
-  (off by default). It holds the HDMI audio passthrough back by exactly as long as RIFE holds real frames
-  (about 17 ms at 30 fps, a little more with Smooth pacing) and follows it while RIFE runs.
+- Audio isn't delayed to match.
 
 Full guide (models, export, build, first run, logs, what to measure): [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).
 
@@ -116,10 +114,6 @@ Full guide (models, export, build, first run, logs, what to measure): [docs/RIFE
   TensorRT 11.5 runtime with it and has the CUDA runtime built in, so the driver is all you install.
 - **Not measured yet.** No inference times, latency or stability numbers exist for either feature until
   someone runs them on real hardware. Treat any number you see as an estimate unless it came from your PC.
-- **Check your GPU in one step**: double-click `PS5DirectView-SelfCheck.exe` in the NVIDIA download. It
-  builds the TensorRT engines for your card's default NIRE and RIFE models (so the app starts them at once
-  afterwards), times them against the 30 and 60 fps budgets, and saves a report to send back
-  ([docs/GPU-SELF-CHECK.md](docs/GPU-SELF-CHECK.md)).
 
 ## The original features
 
@@ -131,7 +125,7 @@ Everything from DirectView is still here:
 - NV12 / YUY2 converted on the GPU.
 - Optional audio passthrough from the capture card to any output device.
 - Sharpening, colour range (auto / full / limited), V-Sync, FSR 1 EASU upscaling (**F6**) and the
-  shader-based 30-in-60 interpolation (**F7**), which finds 30 fps games in a 60 Hz signal on its own. See [FRAME-GENERATION.md](FRAME-GENERATION.md).
+  shader-based 30-in-60 interpolation (**F7**). See [FRAME-GENERATION.md](FRAME-GENERATION.md).
 - Overlays (stats, crosshair, PNG/JPG image) drawn into the same frame, so they add no delay.
 - Reconnects on its own if the card is unplugged or the PS5 restarts.
 
@@ -273,7 +267,6 @@ src/CrashHandler.*      minidumps, crash/hang reports, watchdog
 src/Diagnostics.*       startup environment report, VRAM / RAM probes
 src/experimental/       stage interfaces, NIRE and RIFE stages, shared TensorRT runtime
 src/Audio.*             WASAPI passthrough
-src/AudioSync.h         audio delay line + frame-generation audio sync (unit-tested)
 src/InputManager.*      input thread: Raw Input, capture/release, key bindings
 src/MouseTranslator.*   mouse speed -> right stick maths
 src/RemotePlayClient.*  find / wake / pair / connect / reconnect, input-only session
@@ -308,7 +301,7 @@ report to `%LOCALAPPDATA%\PS5DirectView\crashes\` and tells you where. Details i
 - No rumble, gyro or touchpad position (the touchpad button works).
 - Video is 8-bit SDR only.
 - Remote Play isn't an official API. A PS5 firmware update can break it until the bundled chiaki-ng code is
-  updated (see `third_party/README.md`, `THIRD_PARTY.md` in the zip).
+  updated (see `third_party/README.md`).
 
 ## Fair play
 
@@ -328,8 +321,8 @@ build adds the UI refresh, the Experimental tab, NIRE and the RIFE integration o
 - **RIFE**: the RIFE 4.x models and weights are from [Practical-RIFE](https://github.com/hzwer/Practical-RIFE)
   by hzwer (MIT). The IFNet module in `tools/rife/` is adapted from
   [vs-rife](https://github.com/HolyWu/vs-rife) by HolyWu (MIT). Both notices are in
-  `third_party/rife/LICENSE` (`docs/RIFE-LICENSE.txt` in the NVIDIA zip). Full list of what was and
-  wasn't used: section 11 of [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).
+  `third_party/rife/LICENSE`. Full list of what was and wasn't used: section 8 of
+  [docs/RIFE-FRAME-GENERATION.md](docs/RIFE-FRAME-GENERATION.md).
 - **Bundled models** (NVIDIA download, `models\`): RIFE weights by hzwer (MIT); upscalers from
   [OpenModelDB](https://openmodeldb.info) by Helaman (CC-BY-4.0) and zarxrax (WTFPL), converted to FP16
   ONNX; DirectView's own NIRE models, trained on Blender Foundation open films (CC-BY 3.0). Every file

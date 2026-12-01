@@ -1,12 +1,11 @@
 // Offline checks for NIRE (no GPU needed): the tiling planner (its Python twin
-// is tested in tools/nire/tests/test_tiling.py), the shared JSON reader, the
-// model and engine sidecar readers, the engine cache names, and the unpack/resample math the CUDA kernel runs
+// is tested in tools/nire/tests/test_tiling.py), the model sidecar reader, the
+// engine cache names, and the unpack/resample math the CUDA kernel runs
 // (NireResample.h is compiled here as plain C++).
 #include "experimental/MiniJson.h"
 #include "experimental/nire/NireModelInfo.h"
 #include "experimental/nire/NireResample.h"
 #include "experimental/nire/NireTiling.h"
-#include "experimental/trt/EngineMeta.h"
 
 #include <cmath>
 #include <cstdint>
@@ -55,58 +54,6 @@ static void JsonTests() {
     Check(minijson::Parse("{\"m\": NaN}", v, err) && v.Get("m")->IsNull(), "Python's NaN reads as null");
     std::string deep(200, '[');
     Check(!minijson::Parse(deep, v, err), "absurd nesting rejected without crashing");
-
-    // Typed lookups shared by every sidecar reader.
-    Check(minijson::Parse(R"({"s": "x", "n": 2, "f": 1.5, "big": 1e300, "z": null, "q": "3"})", v, err), "lookup sample");
-    Check(v.StringOr("s") == "x" && v.StringOr("n", "fb") == "fb" && v.StringOr("missing", "fb") == "fb",
-          "StringOr: strings only");
-    Check(v.NumberOr("n", -1) == 2 && v.NumberOr("q", -1) == -1 && v.NumberOr("z", -1) == -1, "NumberOr: numbers only");
-    int i = 42;
-    Check(minijson::ToInt(v.Get("n"), i) && i == 2, "ToInt reads a whole number");
-    i = 42;
-    Check(!minijson::ToInt(v.Get("f"), i) && !minijson::ToInt(v.Get("big"), i) && !minijson::ToInt(v.Get("q"), i) &&
-          !minijson::ToInt(v.Get("z"), i) && !minijson::ToInt(nullptr, i) && i == 42,
-          "ToInt refuses fractions, huge numbers, strings, null, missing and leaves the value alone");
-
-    // Quote() is the writer: whatever it writes reads back byte for byte.
-    const std::string nasty = std::string("C:\\models\\\"x\"\n\t\x01 caf\xC3\xA9 ") + '\0' + "end";
-    Check(minijson::Parse("{\"k\": " + minijson::Quote(nasty) + "}", v, err) && v.StringOr("k") == nasty,
-          "Quote round-trips quotes, backslashes, control bytes, NUL and UTF-8");
-}
-
-static void EngineMetaTests() {
-    dvtrt::EngineMeta m;
-    m.trtMajor = 10; m.trtMinor = 13; m.trtPatch = 2; m.computeMajor = 7; m.computeMinor = 5;
-    m.gpuName = "NVIDIA GeForce RTX 2070 SUPER";
-    m.source = "C:\\Users\\me\\DirectView \"test\"\\models\\nire\\x2.onnx";
-    dvtrt::EngineMeta back;
-    Check(dvtrt::ParseEngineMeta(dvtrt::FormatEngineMeta(m), back) && back.trtMajor == 10 && back.trtMinor == 13 &&
-          back.trtPatch == 2 && back.computeMajor == 7 && back.computeMinor == 5 && back.gpuName == m.gpuName &&
-          back.source == m.source, "engine sidecar round-trips (Windows path with quotes)");
-
-    // What tools/nire/nire/trt_utils.py writes (json.dumps: ASCII escapes, extra keys).
-    const char* python = R"({
-  "tensorrt_major": 10,
-  "tensorrt_minor": 13,
-  "tensorrt_patch": 0,
-  "compute_major": 8,
-  "compute_minor": 6,
-  "gpu_name": "NVIDIA GeForce RTX 3080 \u00e9",
-  "source": "D:\\nire\\exports\\sr1.onnx",
-  "input_width": 1920,
-  "input_height": 1080,
-  "tiled": false,
-  "unshuffle": 2
-})";
-    Check(dvtrt::ParseEngineMeta(python, back) && back.trtMinor == 13 && back.computeMajor == 8 &&
-          back.gpuName == "NVIDIA GeForce RTX 3080 \xC3\xA9" && back.source == "D:\\nire\\exports\\sr1.onnx",
-          "engine sidecar from the Python tool");
-    Check(dvtrt::ParseEngineMeta(R"({"tensorrt_major": 10})", back) && back.trtMajor == 10 && back.trtMinor == 0 &&
-          back.gpuName.empty(), "optional engine fields default");
-    Check(!dvtrt::ParseEngineMeta(R"({"source": "a \"tensorrt_major\": 10"})", back),
-          "a key inside a string value is not mistaken for a field");
-    Check(!dvtrt::ParseEngineMeta(R"({"tensorrt_major": "10"})", back), "version must be a number");
-    Check(!dvtrt::ParseEngineMeta("{oops", back) && !dvtrt::ParseEngineMeta("", back), "broken sidecar refused");
 }
 
 static void SidecarTests() {
@@ -329,7 +276,6 @@ static void ResampleTests() {
 
 int main() {
     JsonTests();
-    EngineMetaTests();
     SidecarTests();
     TileShapeTests();
     CacheNameTests();

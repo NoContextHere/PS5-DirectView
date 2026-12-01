@@ -49,6 +49,13 @@ inline std::string Lower(std::string s) {
     return s;
 }
 
+inline bool Integer(const minijson::Value* v, int& out) {
+    if (!v || !v->IsNumber() || !std::isfinite(v->number) || v->number != std::floor(v->number)) return false;
+    if (v->number < -1e9 || v->number > 1e9) return false;
+    out = static_cast<int>(v->number);
+    return true;
+}
+
 // [black, white] pair; returns an error message or empty.
 inline std::string Range(const minijson::Value* v, const char* key, double& black, double& white) {
     if (!v) return {};
@@ -67,7 +74,7 @@ inline std::string Range(const minijson::Value* v, const char* key, double& blac
 // Parses a sidecar. Returns an empty string on success, otherwise a one-line
 // reason the file can't be used (shown to the user).
 inline std::string ParseModelInfo(const std::string& text, ModelInfo& m) {
-    using minijson::ToInt;
+    using detail::Integer;
     minijson::Value root;
     std::string error;
     if (!minijson::Parse(text, root, error)) return "the model's .nire.json is not valid JSON: " + error;
@@ -76,7 +83,7 @@ inline std::string ParseModelInfo(const std::string& text, ModelInfo& m) {
     m.fromSidecar = true;
 
     if (const auto* v = root.Get("schema")) {
-        if (!ToInt(v, m.schema) || m.schema < 1) return "\"schema\" must be a positive whole number";
+        if (!Integer(v, m.schema) || m.schema < 1) return "\"schema\" must be a positive whole number";
         if (m.schema > 2) m.warnings.push_back("sidecar schema " + std::to_string(m.schema) +
                                                " is newer than this DirectView; unknown fields are ignored");
     }
@@ -98,15 +105,15 @@ inline std::string ParseModelInfo(const std::string& text, ModelInfo& m) {
     }
 
     if (const auto* v = root.Get("input_multiple"); v && !v->IsNull()) {
-        if (!ToInt(v, m.inputMultiple) || m.inputMultiple < 1 || m.inputMultiple > 64)
+        if (!Integer(v, m.inputMultiple) || m.inputMultiple < 1 || m.inputMultiple > 64)
             return "\"input_multiple\" must be a whole number from 1 to 64";
     } else if (config) {
         int u = 0;
-        if (ToInt(config->Get("unshuffle"), u) && u >= 1 && u <= 64) m.inputMultiple = u;
+        if (Integer(config->Get("unshuffle"), u) && u >= 1 && u <= 64) m.inputMultiple = u;
     }
 
     if (const auto* v = root.Get("receptive_radius"); v && !v->IsNull()) {
-        if (!ToInt(v, m.receptiveRadius) || m.receptiveRadius < 0 || m.receptiveRadius > 1024)
+        if (!Integer(v, m.receptiveRadius) || m.receptiveRadius < 0 || m.receptiveRadius > 1024)
             return "\"receptive_radius\" must be a whole number from 0 to 1024";
     }
 
