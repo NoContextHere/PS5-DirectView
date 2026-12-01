@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Audio.h"
+#include "CaptureModes.h"
 #include "InputManager.h"
 #include "InputSettings.h"
 #include "RemotePlayClient.h"
@@ -20,6 +21,8 @@
 using UiStringT = std::wstring;
 
 struct Settings {
+    // Resolution and frame rate the capture card is told to send (Auto = DirectView's pick).
+    capmode::Request capture;
     bool fsrUpscaling = false;
     bool frameGeneration = false;
     int sharpLevel = 2;
@@ -70,6 +73,11 @@ struct UiInfo {
     // Once-a-second history for the overlay sparklines (oldest first).
     std::vector<float> latencyHistory, fpsHistory;
     unsigned videoWidth = 0, videoHeight = 0;
+    // Capture mode picker: what the card offers (best first; only filled while
+    // Settings is open), what it sends now, and why that isn't the chosen mode.
+    std::vector<capmode::Mode> captureModes;
+    capmode::Mode captureActive;
+    UiStringT captureModeNote;
     // Experimental stages.
     StageStatus nire, rife;
     UiStringT builtinInterpolation; // what the built-in 30-in-60 interpolator is doing ("" = off)
@@ -82,6 +90,7 @@ enum class UiCommand {
     PictureChanged, AudioToggled, AudioOutputChanged, VolumeChanged,
     ChooseOverlayImage, ClearOverlayImage, AlwaysOnTopChanged, OverlaysChanged,
     RpConnect, RpDisconnect, RpDiscover, RpPair, RpForget, InputChanged, CaptureInput,
+    CaptureModeChanged, // Settings::capture changed: restart the capture card in that mode
     // Experimental tab. index: 0 = NIRE, 1 = RIFE.
     ExperimentalChanged, ChooseEngineFile, ClearEngineFile,
 };
@@ -176,6 +185,7 @@ private:
     float StageCard(float y, const std::wstring& name, const StageStatus& st);
     float FileRow(float y, const std::wstring& label, const std::wstring& path, int index);
     float FileCard(float y, const std::wstring& path, wchar_t icon, std::function<void()> clear);
+    float Chips(float y, const std::vector<std::wstring>& labels, int selected, std::function<void(int)> pick);
 
     void DrawOverlays(const D2D1_RECT_F& video, const Settings& s, const UiInfo& info);
     void DrawNoSignal(const D2D1_SIZE_F& size, const UiInfo& info);
@@ -183,6 +193,7 @@ private:
     void DrawBottomBar(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info);
     void DrawSettings(const D2D1_SIZE_F& size, Settings& s, const UiInfo& info);
     float DrawVideoTab(float y, Settings& s, const UiInfo& info);
+    float DrawCaptureMode(float y, Settings& s, const UiInfo& info);
     float DrawControllerTab(float y, Settings& s, const UiInfo& info);
     float DrawExperimentalTab(float y, Settings& s, const UiInfo& info);
     void DrawCaptureToast(const D2D1_SIZE_F& size, const UiInfo& info);
@@ -215,6 +226,7 @@ private:
     int focusedField_ = -1;
     int listenAction_ = -1, listenSlot_ = 0;
     bool showPairForm_ = false;
+    bool captureModeOpen_ = false; // Video tab: the resolution / frame rate picker is unfolded
     PairForm pair_;
     bool wasCaptured_ = false;
     ULONGLONG capturedTick_ = 0;

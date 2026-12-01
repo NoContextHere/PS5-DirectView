@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CaptureModes.h"
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -68,7 +70,9 @@ public:
     CaptureService& operator=(const CaptureService&) = delete;
 
     void SetDeviceManager(IMFDXGIDeviceManager* manager) { deviceManager_ = manager; }
-    void Start(std::wstring deviceSymbolicLink);
+    // `mode`: the resolution and frame rate to program the card to (Auto =
+    // DirectView's lowest-latency pick). Ignored for "FILE:" test videos.
+    void Start(std::wstring deviceSymbolicLink, capmode::Request mode = {});
     void Stop();
     bool TryConsume(VideoFrame& out) { return latest_.Consume(out); }
     std::wstring Status() const;
@@ -76,11 +80,24 @@ public:
     std::uint64_t FramesReceived() const { return framesReceived_.load(); }
     bool Running() const { return running_.load(); }
 
+    // What the open capture card offers, best first (empty for test videos
+    // and until the card has been opened). Kept across a restart of the same
+    // device, so the mode picker doesn't flicker while a new mode is set up.
+    std::vector<capmode::Mode> Modes() const;
+    // The mode the card was programmed to (all zero until it is running).
+    capmode::Mode ActiveMode() const;
+    // Why the requested mode isn't the one running ("" when it is, or Auto).
+    std::wstring ModeNote() const;
+
 private:
-    void Worker(std::wstring deviceSymbolicLink);
+    void Worker(std::wstring deviceSymbolicLink, capmode::Request mode);
     void SetStatus(const std::wstring& value);
     void SetSignal(const std::wstring& value);
     std::wstring signal_;
+    std::vector<capmode::Mode> modes_;
+    std::wstring modesLink_;
+    capmode::Mode activeMode_;
+    std::wstring modeNote_;
 
     HANDLE frameEvent_ = nullptr;
     Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> deviceManager_;

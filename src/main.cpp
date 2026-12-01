@@ -162,6 +162,10 @@ Settings LoadSettings() {
     s.overlayOpacity = static_cast<int>(std::clamp<DWORD>(LoadDword(L"OverlayOpacity", 100), 5, 100));
     s.alwaysOnTop = LoadDword(L"AlwaysOnTop", 0) != 0;
     s.fsrUpscaling = LoadDword(L"FsrUpscaling", 0) != 0;
+    s.capture.width = LoadDword(L"CaptureWidth", 0);
+    s.capture.height = LoadDword(L"CaptureHeight", 0);
+    s.capture.fpsMilli = LoadDword(L"CaptureFps", 0); // frames per 1000 s: 60 fps = 60000
+    s.capture = capmode::Sanitize(s.capture);
     s.input = LoadInputSettings();
     // Experimental options persist; the on/off switches deliberately don't,
     // so a misbehaving stage can never trap the app at startup.
@@ -205,6 +209,9 @@ void SaveSettings(const Settings& s) {
     SaveDword(L"OverlayOpacity", s.overlayOpacity);
     SaveDword(L"AlwaysOnTop", s.alwaysOnTop);
     SaveDword(L"FsrUpscaling", s.fsrUpscaling);
+    SaveDword(L"CaptureWidth", s.capture.width);
+    SaveDword(L"CaptureHeight", s.capture.height);
+    SaveDword(L"CaptureFps", s.capture.fpsMilli);
     SaveInputSettings(s.input);
     WriteRegString(L"NireEngine", s.nire.enginePath);
     SaveDword(L"NireOutputSize", s.nire.outputSize);
@@ -457,10 +464,27 @@ private:
         if (remember) WriteRegString(L"LastDevice", link);
         LOG_INFO("capture", "Opening \"%s\"%s", dvlog::Utf8(devices_[static_cast<size_t>(index)].name).c_str(),
                  remember ? " (picked by user)" : " (auto-selected)");
-        capture_.Start(link);
+        capture_.Start(link, settings_.capture);
         // Card HDMI audio follows the selected video device.
         if (settings_.audioEnabled) audio_.Start(link);
         else audio_.Stop();
+        Redraw();
+    }
+
+    // A capture mode picked in Settings: restart the same card in that mode.
+    // Only the video restarts; the card's HDMI audio keeps playing. The
+    // renderer and the NIRE/RIFE stages start over, so the 30 fps detection
+    // and RIFE's frame-rate measurement begin again from the new mode.
+    void ApplyCaptureMode() {
+        settings_.capture = capmode::Sanitize(settings_.capture);
+        LOG_INFO("capture", "Capture mode set in Settings: %s", capmode::Describe(settings_.capture).c_str());
+        if (!testFile_.empty()) return; // used the next time the capture card is opened
+        if (selectedDevice_ < 0 || selectedDevice_ >= static_cast<int>(devices_.size())) return;
+        capture_.Stop();
+        renderer_.ResetVideo();
+        frame_ = {};
+        ResetStats();
+        capture_.Start(devices_[static_cast<size_t>(selectedDevice_)].symbolicLink, settings_.capture);
         Redraw();
     }
 
@@ -504,17 +528,43 @@ private:
                  dvlog::Utf8(settings_.rife.enginePath).c_str(), settings_.rife.backend, settings_.rife.multiplier,
                  settings_.rife.pacing, settings_.rife.sceneChangeFallback ? 1 : 0, settings_.rife.protectStatic ? 1 : 0,
                  settings_.rife.syncAudio ? 1 : 0);
-        SyncStage("nire", settings_.nire, nireStage_, nireError_,
+        SyncNire(false);
+        SyncRife(false);
+        ApplyPicture();
+        UpdateAudioSync();
+    }
+
+    // restart: create the stage again even when Configure() would keep it.
+    void SyncNire(bool restart) {
+        SyncStage("nire", settings_.nire, nireStage_, nireError_, restart,
                   [this](const NireSettings& s, std::wstring& error) {
                       return CreateNireStage(renderer_.Device(), s, error);
                   },
                   [this](std::unique_ptr<IUpscaleStage> stage) { renderer_.SetUpscaleStage(std::move(stage)); });
-        SyncStage("rife", settings_.rife, rifeStage_, rifeError_,
+    }
+    void SyncRife(bool restart) {
+        SyncStage("rife", settings_.rife, rifeStage_, rifeError_, restart,
                   [this](const RifeSettings& s, std::wstring& error) {
                       return CreateRifeStage(renderer_.Device(), s, error);
                   },
                   [this](std::unique_ptr<IFrameGenStage> stage) { renderer_.SetFrameGenStage(std::move(stage)); });
-        ApplyPicture();
+    }
+
+    // The default NIRE and RIFE models are picked for the frame size
+    // (models/manifest.json), once, on a stage's first frame. When the
+    // capture size changes (a new capture mode, the PS5 switching resolution,
+    // another card) a stage on its default model starts again, so the model
+    // for the new size is used. A model file the user chose stays: the stage
+    // builds an engine for the new size by itself (once; engines are cached).
+    void OnCaptureSizeChanged(unsigned width, unsigned height) {
+        LOG_INFO("video", "Capture size changed: %ux%u -> %ux%u", frameWidth_, frameHeight_, width, height);
+        const bool nire = nireStage_ && settings_.nire.enginePath.empty();
+        const bool rife = rifeStage_ && settings_.rife.enginePath.empty();
+        if (!nire && !rife) return;
+        LOG_INFO("exp", "Restarting %s%s%s to pick the default model for %ux%u", nire ? "NIRE" : "",
+                 nire && rife ? " and " : "", rife ? "RIFE" : "", width, height);
+        if (nire) SyncNire(true);
+        if (rife) SyncRife(true);
         UpdateAudioSync();
     }
 
@@ -548,12 +598,12 @@ private:
     // recreates it. A stage that can't start switches its toggle back off.
     template <typename StageT, typename SettingsT, typename CreateFn, typename InstallFn>
     static void SyncStage(const char* tag, SettingsT& settings, StageT*& stage, std::wstring& lastError,
-                          CreateFn create, InstallFn install) {
+                          bool restart, CreateFn create, InstallFn install) {
         if (!settings.enabled) {
             if (stage) { install(nullptr); stage = nullptr; }
             return;
         }
-        if (stage && stage->Configure(settings)) return;
+        if (stage && !restart && stage->Configure(settings)) return;
         install(nullptr);
         stage = nullptr;
         std::wstring error;
@@ -641,6 +691,7 @@ private:
                 case UiCommand::CaptureInput:
                     if (input_.Captured()) EndInputCapture(); else BeginInputCapture();
                     break;
+                case UiCommand::CaptureModeChanged: ApplyCaptureMode(); break;
                 case UiCommand::ExperimentalChanged: ApplyExperimental(); break;
                 case UiCommand::ChooseEngineFile: {
                     const auto path = PickFile(hwnd_,
@@ -674,10 +725,14 @@ private:
         info.signal = capture_.Signal();
         if (devices_.empty() && testFile_.empty())
             info.message = L"Plug in your USB capture card. It connects automatically.";
-        else if (capture_.Running())
+        else if (capture_.Running()) {
             info.message = L"Check the HDMI cable and that the PS5 is on.\n"
                            L"PS5: Settings \x203A System \x203A HDMI \x203A Enable HDCP: Off";
-        else
+            // A chosen mode the card lists but can't really deliver looks the same as no signal.
+            if (!info.hasVideo && testFile_.empty() && !settings_.capture.IsAuto())
+                info.message += L"\nCapture mode is " + dvlog::Wide(capmode::Describe(settings_.capture)) +
+                                L": try Auto in Settings (Tab).";
+        } else
             info.message = capture_.Status() + L"\nReconnecting automatically...";
         info.fps = measuredInputFps_;
         info.usbMs = pipelineLatencyMs_;
@@ -696,6 +751,9 @@ private:
         info.fpsHistory.assign(fpsHistory_.begin(), fpsHistory_.end());
         info.videoWidth = frameWidth_;
         info.videoHeight = frameHeight_;
+        info.captureActive = capture_.ActiveMode();
+        info.captureModeNote = capture_.ModeNote();
+        if (ui_.SettingsOpen()) info.captureModes = capture_.Modes(); // only the picker needs them
         info.nire = NireStatus();
         info.rife = RifeStatus();
         info.builtinInterpolation = renderer_.BuiltinInterpolationStatus();
@@ -717,6 +775,8 @@ private:
     void OnFrameReady() {
         if (capture_.TryConsume(frame_)) {
             lastFrameTick_ = GetTickCount64();
+            if (frameWidth_ && (frame_.format.width != frameWidth_ || frame_.format.height != frameHeight_))
+                OnCaptureSizeChanged(frame_.format.width, frame_.format.height); // before the stages see the frame
             frameWidth_ = frame_.format.width;
             frameHeight_ = frame_.format.height;
             renderer_.Render(frame_);
@@ -809,9 +869,10 @@ private:
     // ------------------------------------------------------------ diagnostics
 
     void LogSettings() {
-        LOG_INFO("app", "Settings: sharpen %d, range %d, vsync %d, FSR %d, audio %d (output \"%s\", vol %d%s), "
-                 "HUD %d, clean view %d, always-on-top %d, input %s",
-                 settings_.sharpLevel, settings_.rangeMode, settings_.vsync ? 1 : 0, settings_.fsrUpscaling ? 1 : 0,
+        LOG_INFO("app", "Settings: capture mode %s, sharpen %d, range %d, vsync %d, FSR %d, audio %d (output \"%s\", "
+                 "vol %d%s), HUD %d, clean view %d, always-on-top %d, input %s",
+                 capmode::Describe(settings_.capture).c_str(), settings_.sharpLevel, settings_.rangeMode,
+                 settings_.vsync ? 1 : 0, settings_.fsrUpscaling ? 1 : 0,
                  settings_.audioEnabled ? 1 : 0, dvlog::Utf8(settings_.audioOutput).c_str(), settings_.volume,
                  settings_.muted ? ", muted" : "", settings_.hud ? 1 : 0, settings_.cleanView ? 1 : 0, settings_.alwaysOnTop ? 1 : 0,
                  settings_.input.enabled ? "enabled" : "off");

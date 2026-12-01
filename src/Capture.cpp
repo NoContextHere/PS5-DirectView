@@ -270,9 +270,23 @@ void RestoreOutput(IMFSourceReader* reader, PixelFormat preferred) {
     Check(E_FAIL, L"Restore video output type");
 }
 
-FrameFormat Negotiate(IMFSourceReader* reader, bool gpu, GUID& nativeSubtype) {
+// What Negotiate found: every native mode (best first, as capmode::Mode) and
+// the one the device now runs.
+struct Negotiated {
+    bool listed = false;              // modes were read (show them even if no mode works)
+    std::vector<capmode::Mode> modes; // same order as GetModes
+    capmode::Mode active;
+    std::string note;                 // capmode::FallbackNote: the requested mode isn't the one running
+};
+
+FrameFormat Negotiate(IMFSourceReader* reader, bool gpu, GUID& nativeSubtype,
+                      const capmode::Request& request, Negotiated& result) {
     const auto modes = GetModes(reader);
     if (modes.empty()) throw std::runtime_error("Capture device provides no video modes.");
+    result = {};
+    for (const auto& m : modes)
+        result.modes.push_back({m.width, m.height, capmode::FpsMilli(m.fps), SubtypeName(m.subtype)});
+    result.listed = true;
     // Everything the card offers, best-scored first: this is what the card
     // can actually be programmed to, not just what its box says.
     LOG_INFO("capture", "Device offers %zu native modes (best first):", modes.size());
@@ -285,9 +299,19 @@ FrameFormat Negotiate(IMFSourceReader* reader, bool gpu, GUID& nativeSubtype) {
                  modes[i].fps, SubtypeName(modes[i].subtype).c_str(), modes[i].score);
     }
 
+    // The user's capture mode (Settings > Video & audio) goes first; every
+    // other mode stays behind it as the fallback, which is reported, not hidden.
+    std::vector<size_t> order;
+    const size_t matching = capmode::TryOrder(result.modes, request, order);
+    if (!request.IsAuto())
+        LOG_INFO("capture", "Requested capture mode %s: %zu of the %zu device modes match%s",
+                 capmode::Describe(request).c_str(), matching, modes.size(),
+                 matching ? "" : ", so DirectView picks one (Auto)");
+
     ComPtr<IMFSourceReaderEx> readerEx;
     reader->QueryInterface(IID_PPV_ARGS(&readerEx));
-    for (const auto& native : modes) {
+    for (const size_t index : order) {
+        const NativeMode& native = modes[index];
         // Program the device itself into this mode (resolution, fps, codec),
         // then negotiate the decoded output separately.
         DWORD changes = 0;
@@ -305,6 +329,9 @@ FrameFormat Negotiate(IMFSourceReader* reader, bool gpu, GUID& nativeSubtype) {
             FrameFormat format;
             if (ReadOutputFormat(reader, native.fps, native.subtype, format)) {
                 nativeSubtype = native.subtype;
+                result.active = result.modes[index];
+                result.note = capmode::FallbackNote(result.modes, request, index);
+                if (!result.note.empty()) LOG_WARN("capture", "%s", result.note.c_str());
                 LOG_INFO("capture", "Negotiated %ux%u @ %.3f fps: device sends %s, app receives %s "
                          "(stride %ld, %s %s range, %s decoder)",
                          format.width, format.height, format.fps, SubtypeName(native.subtype).c_str(),
@@ -430,14 +457,37 @@ std::wstring CaptureService::Status() const {
     return status_;
 }
 
-void CaptureService::Start(std::wstring link) {
+std::vector<capmode::Mode> CaptureService::Modes() const {
+    std::lock_guard<std::mutex> lock(statusMutex_);
+    return modes_;
+}
+
+capmode::Mode CaptureService::ActiveMode() const {
+    std::lock_guard<std::mutex> lock(statusMutex_);
+    return activeMode_;
+}
+
+std::wstring CaptureService::ModeNote() const {
+    std::lock_guard<std::mutex> lock(statusMutex_);
+    return modeNote_;
+}
+
+void CaptureService::Start(std::wstring link, capmode::Request mode) {
     Stop();
     latest_.Clear();
     framesReceived_ = 0;
+    {
+        std::lock_guard<std::mutex> lock(statusMutex_);
+        // A restart of the same card (new capture mode) keeps its mode list.
+        if (link != modesLink_) modes_.clear();
+        modesLink_ = link;
+        activeMode_ = {};
+        modeNote_.clear();
+    }
     stop_ = false;
     running_ = true;
     SetStatus(L"Opening capture device...");
-    worker_ = std::thread(&CaptureService::Worker, this, std::move(link));
+    worker_ = std::thread(&CaptureService::Worker, this, std::move(link), mode);
 }
 
 void CaptureService::Stop() {
@@ -455,7 +505,7 @@ void CaptureService::Stop() {
     running_ = false;
 }
 
-void CaptureService::Worker(std::wstring link) {
+void CaptureService::Worker(std::wstring link, capmode::Request mode) {
     HRESULT initHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(initHr)) {
         LOG_ERROR("capture", "Capture thread COM init failed: %s", dvdiag::HResultText(initHr).c_str());
@@ -483,6 +533,18 @@ void CaptureService::Worker(std::wstring link) {
             ComPtr<IMFMediaSource> source;
             GUID nativeSubtype = GUID_NULL;
             FrameFormat format;
+            if (!fileMode && !mode.IsAuto())
+                LOG_INFO("capture", "Capture mode chosen in Settings: %s", capmode::Describe(mode).c_str());
+            // The card's modes and the one in use, for the mode picker. A test
+            // video has no modes to pick from.
+            Negotiated negotiated;
+            const auto publishModes = [&] {
+                if (fileMode || !negotiated.listed) return;
+                std::lock_guard<std::mutex> lock(statusMutex_);
+                modes_ = negotiated.modes;
+                activeMode_ = negotiated.active;
+                modeNote_ = dvlog::Wide(negotiated.note);
+            };
             auto open = [&](bool gpu) {
                 reader.Reset();
                 if (source) { source->Shutdown(); source.Reset(); }
@@ -521,19 +583,49 @@ void CaptureService::Worker(std::wstring link) {
                 reader->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE);
                 Check(reader->SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE),
                       L"Select video stream");
-                format = Negotiate(reader.Get(), gpu, nativeSubtype);
+                try {
+                    format = Negotiate(reader.Get(), gpu, nativeSubtype,
+                                       fileMode ? capmode::Request{} : mode, negotiated);
+                } catch (...) {
+                    publishModes(); // what the card offers, even though none of it worked
+                    throw;
+                }
+                publishModes();
             };
 
             bool gpu = deviceManager_ != nullptr;
+            bool opened = false;
             if (!gpu) LOG_INFO("capture", "No D3D device manager: using CPU decode / upload");
             if (gpu) {
-                try { open(true); }
+                try { open(true); opened = true; }
                 catch (const std::exception& e) {
                     LOG_WARN("capture", "GPU decode path failed (%s); retrying with CPU decode", e.what());
                     gpu = false;
                 }
             }
-            if (!gpu) open(false);
+            if (opened && !negotiated.note.empty() && capmode::Offered(negotiated.modes, mode)) {
+                // The card offers the chosen mode but the GPU decode path
+                // couldn't set it up. The CPU decoder may; if it can't
+                // either, go back to the GPU path and its fallback mode.
+                LOG_INFO("capture", "Trying the chosen capture mode with CPU decode");
+                bool met = false;
+                try { open(false); met = negotiated.note.empty(); }
+                catch (const std::exception& e) {
+                    LOG_WARN("capture", "CPU decode path failed too (%s)", e.what());
+                }
+                if (met) {
+                    gpu = false;
+                } else {
+                    LOG_INFO("capture", "Back to GPU decode with the fallback mode");
+                    try { open(true); }
+                    catch (const std::exception& e) {
+                        LOG_WARN("capture", "GPU decode path failed (%s); using CPU decode", e.what());
+                        gpu = false;
+                        open(false);
+                    }
+                }
+            }
+            if (!opened) open(false);
             LOG_INFO("capture", "Capture open took %llu ms", GetTickCount64() - openedAt);
 
             // Decode path is known for sure once the first sample arrives:
@@ -621,6 +713,13 @@ void CaptureService::Worker(std::wstring link) {
                              outputReset ? " (output type restored)" : "");
                     format = changed;
                     publishFormat();
+                    if (!fileMode && (streamFlags & MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED)) {
+                        // The card switched by itself: show what it sends now.
+                        std::lock_guard<std::mutex> lock(statusMutex_);
+                        activeMode_.width = changed.width;
+                        activeMode_.height = changed.height;
+                        activeMode_.fpsMilli = capmode::FpsMilli(changed.fps);
+                    }
                     // If we changed the reader's output type explicitly,
                     // samples returned during the transition may be in the
                     // old format. Drop this one and read the next sample.
@@ -701,6 +800,10 @@ void CaptureService::Worker(std::wstring link) {
     }
     LOG_INFO("capture", "Capture thread exiting after %llu frames",
              static_cast<unsigned long long>(framesReceived_.load()));
+    {
+        std::lock_guard<std::mutex> lock(statusMutex_);
+        activeMode_ = {}; // nothing runs now; the mode list stays for the picker
+    }
     latest_.Clear();
     if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
     running_ = false;

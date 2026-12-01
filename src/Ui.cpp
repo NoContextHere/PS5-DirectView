@@ -1,6 +1,9 @@
 #include "Ui.h"
 
+#include "FrameGeneration.h"
+#include "Log.h"
 #include "MouseTranslator.h"
+#include "experimental/rife/RifePacer.h"
 
 #include <wincodec.h>
 
@@ -624,6 +627,9 @@ float Ui::DrawVideoTab(float y, Settings& s, const UiInfo& info) {
     Button(Rect(left + half + 8, y + 4, right, y + 40), L"Test video", kIconFile,
            Emit(UiCommand::OpenTestVideo));
     y += 52;
+
+    // Capture mode (resolution and frame rate of the selected card).
+    if (!info.testFile && info.selectedDevice >= 0) y = DrawCaptureMode(y, s, info);
 
     // Picture.
     y = SectionTitle(y, L"PICTURE");
@@ -1335,6 +1341,136 @@ float Ui::FileCard(float y, const std::wstring& path, wchar_t icon, std::functio
     Text(name, Rect(left + 40, y, right - 48, y + 40), body_.Get(), kText);
     IconButton(Rect(right - 40, y + 4, right - 4, y + 36), kIconDelete, false, std::move(clear), nullptr);
     return y + 48;
+}
+
+// A wrapping row of choice chips; `selected` is an index or -1 (none).
+float Ui::Chips(float y, const std::vector<std::wstring>& labels, int selected, std::function<void(int)> pick) {
+    const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
+    constexpr float kHeight = 32.0f, kGap = 6.0f;
+    float x = left;
+    for (size_t i = 0; i < labels.size(); ++i) {
+        const bool on = static_cast<int>(i) == selected;
+        // Measured bold either way, so a chip doesn't change width when picked.
+        const float w = std::min(right - left, Measure(labels[i], bodyBold_.Get()) + 26.0f);
+        if (x > left && x + w > right) { x = left; y += kHeight + kGap; }
+        const D2D1_RECT_F chip = Rect(x, y, x + w, y + kHeight);
+        if (on) Fill(chip, kAccent, 1.0f, 8);
+        else Fill(chip, Hover(chip) ? kCardHover : kCard, 1.0f, 8);
+        Text(labels[i], chip, on ? bodyBold_.Get() : body_.Get(), on ? 0xFFFFFF : kSubtle, 1.0f,
+             DWRITE_TEXT_ALIGNMENT_CENTER);
+        const int index = static_cast<int>(i);
+        AddHit(chip, [pick, index] { pick(index); });
+        x += w + kGap;
+    }
+    return y + kHeight + 14.0f;
+}
+
+// Which resolution and frame rate the capture card sends over USB. Folded
+// into one summary row until clicked; each pick restarts the card at once.
+float Ui::DrawCaptureMode(float y, Settings& s, const UiInfo& info) {
+    const float left = panelX_ + kPad, right = panelX_ + kPanelWidth - kPad;
+    const capmode::Request& chosen = s.capture;
+    y = SectionTitle(y, L"CAPTURE MODE");
+
+    {
+        const std::wstring now = info.captureActive.width
+            ? L"Now: " + dvlog::Wide(capmode::Describe(info.captureActive))
+            : info.capturing ? std::wstring(L"Opening the capture card\x2026") : std::wstring(L"Capture card not running");
+        const std::wstring pick = chosen.IsAuto() ? std::wstring(L"Resolution and frame rate: Auto")
+                                                  : L"Your choice: " + dvlog::Wide(capmode::Describe(chosen));
+        const D2D1_RECT_F row = Rect(left, y, right, y + 58);
+        Fill(row, Hover(row) ? kCardHover : kCard, 1.0f, 10);
+        Text(now, Rect(left + 14, y + 8, right - 86, y + 30), body_.Get(), kText);
+        Text(pick, Rect(left + 14, y + 30, right - 86, y + 50), caption_.Get(), kFaint);
+        Text(captureModeOpen_ ? L"Done" : L"Change \x203A", Rect(right - 86, y, right - 14, y + 58), bodyBold_.Get(),
+             kAccent, 1.0f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        AddHit(row, [this] { captureModeOpen_ = !captureModeOpen_; });
+        y += 66;
+    }
+    if (!info.captureModeNote.empty()) y = Notice(y, info.captureModeNote, kWarn, kIconWarning);
+
+    // Frame generation only works at some capture rates; say so next to the
+    // mode instead of leaving it to the Experimental tab.
+    const double fps = capmode::Fps(info.captureActive.fpsMilli);
+    if (info.captureActive.fpsMilli && s.rife.enabled && !rife::SupportedCaptureRate(fps))
+        y = Notice(y, L"RIFE needs a 24, 25, 30, 50, 60, 100 or 120 fps mode. At this rate it passes frames through.",
+                   kWarn, kIconWarning);
+    else if (info.captureActive.fpsMilli && s.frameGeneration && !s.rife.enabled &&
+             !FrameGenerationCadence::SupportsRate(fps))
+        y = Notice(y, L"The built-in 30-in-60 interpolation needs a 59.94 or 60 fps mode. At this rate it passes "
+                      L"frames through.", kWarn, kIconWarning);
+
+    if (!captureModeOpen_) return y;
+
+    if (info.captureModes.empty()) {
+        y = Paragraph(y, info.capturing ? L"Reading the modes this card offers\x2026"
+                                        : L"Connect the capture card to see the modes it offers.", kFaint, 18);
+        if (!chosen.IsAuto()) {
+            Button(Rect(left, y, right, y + 40), L"Back to Auto", kIconRefresh, [this, &s] {
+                s.capture = {};
+                events_.push_back({UiCommand::CaptureModeChanged});
+            });
+            y += 52;
+        }
+        return y;
+    }
+
+    // One chip per choice; each holds the request it would make.
+    const auto choose = [this, &s](std::vector<capmode::Request> requests) {
+        return [this, &s, requests](int i) {
+            if (i < 0 || i >= static_cast<int>(requests.size()) || requests[static_cast<size_t>(i)] == s.capture) return;
+            s.capture = requests[static_cast<size_t>(i)];
+            events_.push_back({UiCommand::CaptureModeChanged});
+        };
+    };
+
+    Text(L"Resolution", Rect(left, y, right, y + 20), body_.Get(), kSubtle);
+    y += 26;
+    {
+        const auto sizes = capmode::Sizes(info.captureModes);
+        std::vector<std::wstring> labels{L"Auto"};
+        std::vector<capmode::Request> requests{capmode::WithSize(chosen, info.captureModes, 0, 0)};
+        int selected = chosen.AnySize() ? 0 : -1;
+        for (const auto& size : sizes) {
+            if (!chosen.AnySize() && size.width == chosen.width && size.height == chosen.height)
+                selected = static_cast<int>(labels.size());
+            labels.push_back(dvlog::Wide(capmode::SizeText(size.width, size.height)));
+            requests.push_back(capmode::WithSize(chosen, info.captureModes, size.width, size.height));
+        }
+        y = Chips(y, labels, selected, choose(std::move(requests)));
+    }
+
+    const auto rates = capmode::Rates(info.captureModes, chosen.width, chosen.height);
+    Text(chosen.AnySize() ? L"Frame rate (fps)" : L"Frame rate (fps) at this resolution", Rect(left, y, right, y + 20),
+         body_.Get(), kSubtle);
+    y += 26;
+    if (!chosen.AnySize() && rates.empty()) {
+        // A resolution saved for another card: there is nothing to pair a rate with.
+        y = Paragraph(y, L"This card doesn't offer " + dvlog::Wide(capmode::SizeText(chosen.width, chosen.height)) +
+                             L". Pick one of its resolutions above, or Auto.", kFaint, 18);
+    } else {
+        std::vector<std::wstring> labels{L"Auto"};
+        std::vector<capmode::Request> requests{capmode::WithRate(chosen, 0)};
+        int selected = chosen.AnyRate() ? 0 : -1;
+        for (const unsigned rate : rates) {
+            if (!chosen.AnyRate() && capmode::SameRate(rate, chosen.fpsMilli)) selected = static_cast<int>(labels.size());
+            labels.push_back(dvlog::Wide(capmode::RateText(rate)));
+            requests.push_back(capmode::WithRate(chosen, rate));
+        }
+        y = Chips(y, labels, selected, choose(std::move(requests)));
+    }
+
+    std::wstring hint;
+    if (const capmode::Mode* use = capmode::FirstMatch(info.captureModes, chosen); use && !chosen.IsAuto())
+        hint = L"Uses " + dvlog::Wide(capmode::Describe(*use)) + L". ";
+    else if (chosen.IsAuto())
+        hint = L"Auto picks the lowest-latency mode: the highest frame rate at 1080p, uncompressed when the card "
+               L"can. ";
+    hint += L"Changes apply at once and the picture pauses for a moment. This is what the card sends over USB. "
+            L"The PS5's own output is set on the PS5 (Screen and Video).";
+    if (s.nire.enabled || s.rife.enabled)
+        hint += L" NIRE and RIFE build an engine the first time they see a new resolution.";
+    return Paragraph(y, hint, kFaint, 18);
 }
 
 float Ui::DrawExperimentalTab(float y, Settings& s, const UiInfo& info) {

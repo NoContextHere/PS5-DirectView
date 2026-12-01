@@ -52,8 +52,12 @@ Each line: local time, seconds since start, level (`E`rror, `W`arning,
 - All video devices with their auto-pick score, and which one was opened.
 - Every mode the card offers (resolution, fps, MJPG/YUY2/NV12), best first.
   Verbose lists them all; otherwise the top 12.
+- The capture mode chosen in Settings (or Auto), how many of the card's modes
+  match it, and a warning when the card can't do it and Auto is used instead.
 - The negotiated mode: what the card sends, what the app receives, stride,
   colour matrix/range, GPU or CPU decoder.
+- A capture size change, and NIRE/RIFE restarting to pick the default model
+  for the new size.
 - Time to open, time to first frame, and whether the driver supplies
   timestamps (without them the "USB ms" figure can't be measured).
 - Format changes (the PS5 switching resolution / refresh), GPU-decode

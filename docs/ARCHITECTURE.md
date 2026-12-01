@@ -11,7 +11,7 @@ and in this repository's history up to DirectView v1.3.0).
 | Thread | Owner | Job |
 |---|---|---|
 | Main / render | `App::Run` in `src/main.cpp` | Window messages, UI, and **all** D3D11 work. Waits on the capture event with `MsgWaitForMultipleObjectsEx`. |
-| Capture | Media Foundation source reader in `src/Capture.cpp` | Reads frames from the UVC card, keeps only the newest one (`LatestFrame`), signals the frame event. |
+| Capture | Media Foundation source reader in `src/Capture.cpp` | Programs the UVC card to a mode (resolution, frame rate, format: Auto or the user's capture mode, `src/CaptureModes.h`), reads frames, keeps only the newest one (`LatestFrame`), signals the frame event. |
 | Audio | `src/Audio.cpp` | HDMI audio passthrough (WASAPI). Can hold audio back to match frame generation (`src/AudioSync.h`). |
 | Input | `src/InputManager.cpp` | Raw mouse/keyboard to controller state. |
 | Remote Play | `src/RemotePlayClient.cpp` (chiaki core) | Sends controller state to the PS5. Video from Remote Play is dropped undecoded. |
@@ -117,9 +117,11 @@ Lifecycle, all on the main thread (`App::ApplyExperimental` in `main.cpp`):
    factory again.
 3. If the factory returns null, its `error` string is shown in the tab and the
    switch turns back off. Nothing falls back silently.
-4. `ResetVideo()` (device change, resolution change, capture restart) calls
-   `Reset()` on both stages. **`rgbTexture_` is recreated at that point**, so
-   any CUDA/D3D11 interop registration must be redone.
+4. `ResetVideo()` (device change, resolution change, capture restart, a new
+   capture mode) calls `Reset()` on both stages. **`rgbTexture_` is recreated
+   at that point**, so any CUDA/D3D11 interop registration must be redone.
+   When the capture size changes (`App::OnCaptureSizeChanged`), a stage running
+   its default model is created again so it picks the default for the new size.
 5. Stages are owned by the renderer and destroyed before the D3D11 device.
 
 Persistence: options live in `HKCU\Software\PS5DirectView` as `Nire*` and
@@ -140,6 +142,10 @@ feature. To add an option: add the field to the settings struct (with a
 - **Capture resolution is set by the card**, not by the PS5 output. Common
   MS2109/MS2130 cards deliver at most 1080p60 (4K input is downscaled in the
   card). NIRE's 1440p input target needs a card that actually outputs 1440p.
+  The user picks among the card's own modes in Settings > Video & audio >
+  Capture mode (registry `CaptureWidth`, `CaptureHeight`, `CaptureFps` in
+  frames per 1000 s; 0 = Auto). `Negotiate` in `Capture.cpp` tries the matching
+  modes first and falls back to the rest, and the fallback is shown in the UI.
 - **Frame budget**: at 60 fps the whole path has 16.7 ms. Anything a stage
   adds shows up in `appMs` on the overlay. Measure on the real GPU; report
   median / P95 / P99, not averages.
