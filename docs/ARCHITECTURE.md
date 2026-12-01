@@ -72,6 +72,15 @@ All shared types are in `src/experimental/ExperimentalStage.h`:
   and calls `D3DRenderer::OnPacingTimer()` when it fires. Use it for timed
   presents of generated frames; with tearing on, back-to-back presents are
   useless.
+- `IFrameGenStage::WorkEvent()` / `OnWorkDone()`: optional auto-reset event
+  a stage's worker thread signals when background GPU work finishes. The main
+  loop waits on it as well and calls `D3DRenderer::OnFrameGenWorkDone()`, so
+  the stage can present a result without the render thread ever waiting for
+  the GPU. RIFE uses it (`src/experimental/rife/RifeAsync.h`); the worker maps
+  only stage-owned textures, and the render thread only reuses one after
+  every job that reads it has finished. The D3D11 device is multithread
+  protected, so CUDA interop calls on the worker are safe next to the render
+  thread's immediate-context work.
 - `StageStatus`: what the UI shows (state, detail, backend, engine state,
   median / P95 / P99 ms, processed / dropped, VRAM, in/out size).
 - `StageTimer<N>`: fixed-size rolling window that computes the percentiles.

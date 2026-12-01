@@ -49,6 +49,10 @@ public:
     // Frame-generation pacing hook for the main loop's wait (null = none).
     HANDLE PacingTimer() const { return frameGenStage_ ? frameGenStage_->PacingTimer() : nullptr; }
     void OnPacingTimer();
+    // Frame-generation background work (RIFE inference on its own thread):
+    // the main loop waits on this event too (null = none).
+    HANDLE FrameGenWorkEvent() const { return frameGenStage_ ? frameGenStage_->WorkEvent() : nullptr; }
+    void OnFrameGenWorkDone();
 
     // CPU time spent on the render thread per stage, summed since the last
     // TakeTimings() (QueryPerformanceCounter, a few calls per frame). GPU

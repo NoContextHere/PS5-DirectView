@@ -1152,6 +1152,12 @@ void D3DRenderer::OnPacingTimer() {
                                       [this](const StageFrame& f) { PresentFrame(f); });
 }
 
+void D3DRenderer::OnFrameGenWorkDone() {
+    if (frameGenStage_)
+        frameGenStage_->OnWorkDone(context_.Get(),
+                                   [this](const StageFrame& f) { PresentFrame(f); });
+}
+
 void D3DRenderer::SetFrameGeneration(bool enabled) {
     if (frameGeneration_ == enabled) return;
     frameGeneration_ = enabled;

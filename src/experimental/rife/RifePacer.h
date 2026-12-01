@@ -20,6 +20,10 @@
 // dropped and N is shown at once, so a slow GPU drops generated frames
 // instead of building up delay. A midpoint that would be ready later than
 // 90% of the half interval is dropped too.
+//
+// Inference runs on a worker thread (RifeAsync.h): OnPicture() when the
+// picture arrives, PlanMidpoint() when the worker reports the result, and
+// MidpointAbandoned() when the next picture arrives first.
 
 #include "../../FramePhase.h"
 
@@ -167,6 +171,19 @@ public:
         realDue_ = std::max(presentedMs + config_.minGapMs, arrival_ + delay_ + Half());
         pendingReal_ = true;
         return realDue_;
+    }
+
+    // Latest time the current picture's midpoint can be ready and still be
+    // shown (the same budget PlanMidpoint checks). Past it, the real frame
+    // goes out without waiting for inference.
+    double MidpointDeadlineMs() const { return arrival_ + Half() * config_.maxInferenceShare; }
+
+    // Inference for the current picture was still running at nowMs when the
+    // next picture arrived (call before OnPicture). Its midpoint is never
+    // shown: counted as late, and the time so far feeds Smooth's delay.
+    void MidpointAbandoned(double nowMs) {
+        AddSample(std::max(nowMs - arrival_, Half() * config_.maxInferenceShare));
+        ++late_;
     }
 
     // The pending real frame went out.

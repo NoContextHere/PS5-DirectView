@@ -170,7 +170,12 @@ endif()
 add_executable(RifePacingTests EXCLUDE_FROM_ALL tests/RifePacingTests.cpp)
 target_include_directories(RifePacingTests PRIVATE src)
 target_compile_features(RifePacingTests PRIVATE cxx_std_20)
+find_package(Threads REQUIRED) # RifeAsync.h's worker thread
+target_link_libraries(RifePacingTests PRIVATE Threads::Threads)
 target_compile_definitions(RifePacingTests PRIVATE DV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(PS5DV_WIN)
+  target_compile_options(RifePacingTests PRIVATE /EHsc /utf-8)
+endif()
 
 # Audio delay line and frame-generation audio sync (portable, no audio device needed).
 add_executable(AudioSyncTests EXCLUDE_FROM_ALL tests/AudioSyncTests.cpp)

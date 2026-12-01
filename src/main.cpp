@@ -352,17 +352,24 @@ public:
         bool quit = false;
         while (!quit) {
             dvcrash::Heartbeat();
-            // Experimental frame generation may ask for timed presents; its
-            // waitable timer joins the capture event. Null = classic loop.
+            // Experimental frame generation may ask for timed presents (its
+            // waitable timer) and runs inference on a worker thread (its
+            // work-done event); both join the capture event. Null = classic loop.
             const HANDLE pacing = renderer_.PacingTimer();
-            const HANDLE handles[] = {frameEvent_, pacing};
-            const DWORD count = pacing ? 2 : 1;
+            const HANDLE work = renderer_.FrameGenWorkEvent();
+            HANDLE handles[3] = {frameEvent_};
+            DWORD count = 1;
+            DWORD pacingIndex = 0, workIndex = 0; // 0 = not in the list
+            if (pacing) { pacingIndex = count; handles[count++] = pacing; }
+            if (work) { workIndex = count; handles[count++] = work; }
             const DWORD wait = MsgWaitForMultipleObjectsEx(
                 count, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if (wait == WAIT_OBJECT_0) {
                 OnFrameReady();
-            } else if (pacing && wait == WAIT_OBJECT_0 + 1) {
+            } else if (pacingIndex && wait == WAIT_OBJECT_0 + pacingIndex) {
                 renderer_.OnPacingTimer();
+            } else if (workIndex && wait == WAIT_OBJECT_0 + workIndex) {
+                renderer_.OnFrameGenWorkDone();
             } else if (wait == WAIT_OBJECT_0 + count) {
                 while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                     if (message.message == WM_QUIT) { quit = true; break; }

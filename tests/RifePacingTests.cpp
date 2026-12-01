@@ -1,6 +1,12 @@
 // Portable tests for RIFE frame-generation scheduling and model sidecars (no GPU needed).
+#include "experimental/rife/RifeAsync.h"
 #include "experimental/rife/RifeModelInfo.h"
 #include "experimental/rife/RifePacer.h"
+#include <atomic>
+#include <memory>
+#include <stdexcept>
+#include <thread>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -323,10 +329,128 @@ static void SidecarTests() {
 #endif
 }
 
+// Inference on the worker thread: a midpoint that misses its deadline.
+static void AsyncPacerTests() {
+    FramePacer p;
+    const double interval = 1000.0 / 30.0, half = interval / 2;
+    p.OnPicture(0.0, interval);
+    p.OtherPresented(0.0);
+    p.OnPicture(interval, interval);
+    require(near(p.MidpointDeadlineMs(), interval + 0.9 * half, 1e-9), "deadline = arrival + 90% of the half interval");
+    // Ready just before the deadline: shown.
+    require(p.PlanMidpoint(p.MidpointDeadlineMs() - 0.1) >= 0, "a midpoint ready before its deadline is shown");
+    p.MidPresented(p.MidpointDeadlineMs());
+    p.RealPresented(interval + half + 5);
+    require(p.LateMidpoints() == 0, "nothing late yet");
+
+    // Still computing when the deadline passes: abandoned, counted late, and
+    // Smooth's delay learns that inference is slow (capped at the budget).
+    p.OnPicture(2 * interval, interval);
+    p.MidpointAbandoned(2 * interval + 0.9 * half + 0.5);
+    require(p.LateMidpoints() == 1, "an abandoned midpoint counts as late");
+    require(!p.PendingMid() && !p.PendingReal(), "abandoning leaves nothing pending");
+    require(p.RealDelayMs() <= 0.9 * half + half + 1e-9, "real frames never wait past the budget");
+    // The next picture still pairs and plans normally.
+    const auto a = p.OnPicture(3 * interval, interval);
+    require(!a.presentRealNow && !a.midDropped, "the abandoned picture was already shown");
+    require(p.PlanMidpoint(3 * interval + 5) >= 3 * interval + 5, "the next midpoint plans normally");
+
+    // Abandoned before even reaching the budget (the next picture came
+    // first): the sample is at least the budget.
+    FramePacer q;
+    q.OnPicture(0.0, interval);
+    q.MidpointAbandoned(2.0);
+    require(q.LateMidpoints() == 1 && near(q.RealDelayMs(), 0.9 * half + half, 1e-9),
+            "an early abandon still teaches Smooth that inference missed the budget");
+}
+
+static void SlotTrackerTests() {
+    SlotTracker t(3);
+    require(t.Count() == 3 && t.IsFree(0, 0) && t.IsFree(2, 0), "all slots start free");
+    require(!t.IsFree(-1, 0) && !t.IsFree(3, 100), "out-of-range slots are never free");
+    t.Use(0, 5);
+    t.Use(1, 5);
+    require(!t.IsFree(0, 4) && t.IsFree(0, 5) && t.IsFree(0, 9), "free once its job finished");
+    require(t.Pick(4) == 2, "busy slots are skipped");
+    require(t.Pick(4, 2) == -1, "no slot when the only free one must be kept");
+    t.Use(2, 7);
+    require(t.Pick(6) == 0 || t.Pick(6) == 1, "a slot whose job finished");
+    t.Use(0, 3); // an older job never lowers the mark
+    require(!t.IsFree(0, 4), "Use keeps the newest job");
+    require(t.Pick(9, 0) == 1, "oldest free slot, skipping the kept one");
+    t.Use(1, 8);
+    require(t.Pick(9) == 0, "prefers the slot used longest ago");
+    t.Resize(2);
+    require(t.Count() == 2 && t.IsFree(0, 0) && t.IsFree(1, 0), "resize frees everything");
+}
+
+static void AsyncWorkerTests() {
+    using namespace std::chrono_literals;
+    {
+        std::atomic<int> notified{0}, initRan{0};
+        AsyncWorker<int, int> w([&] { initRan = 1; }, [](const int& x) { return x * 10; }, [&] { ++notified; });
+        require(w.Idle(), "a new worker is idle");
+        const auto id1 = w.Submit(1), id2 = w.Submit(2), id3 = w.Submit(3);
+        require(id1 == 1 && id2 == 2 && id3 == 3, "ids count up from 1");
+        require(w.WaitIdle(2000ms), "jobs finish");
+        require(w.Idle() && w.Completed() == 3 && initRan == 1, "idle after the last job; init ran");
+        AsyncWorker<int, int>::Done d;
+        for (int i = 1; i <= 3; ++i) {
+            require(w.Poll(d), "every job reports a result");
+            require(d.id == static_cast<std::uint64_t>(i) && d.result == i * 10, "results come back in order");
+        }
+        require(!w.Poll(d), "no extra results");
+        require(notified == 3, "notify ran once per job");
+    }
+    {
+        // A job that throws still finishes (default result) and the worker carries on.
+        AsyncWorker<int, int> w(nullptr, [](const int& x) -> int {
+            if (x < 0) throw std::runtime_error("boom");
+            return x;
+        }, nullptr);
+        w.Submit(-1);
+        w.Submit(4);
+        require(w.WaitIdle(2000ms), "jobs finish after a throw");
+        AsyncWorker<int, int>::Done d;
+        require(w.Poll(d) && d.id == 1 && d.result == 0, "a throwing job gives a default result");
+        require(w.Poll(d) && d.id == 2 && d.result == 4, "the next job runs normally");
+    }
+    {
+        // A job that never returns in time (hung GPU): WaitIdle and Shutdown
+        // time out instead of hanging, and the detached thread exits cleanly
+        // once the job does return.
+        auto release = std::make_shared<std::atomic<bool>>(false);
+        auto exited = std::make_shared<std::atomic<bool>>(false);
+        {
+            AsyncWorker<int, int> w(nullptr, [release](const int& x) {
+                while (!*release) std::this_thread::sleep_for(1ms);
+                return x;
+            }, [exited] { *exited = true; });
+            w.Submit(1);
+            w.Submit(2); // queued behind the hung one: dropped on shutdown
+            require(!w.WaitIdle(30ms), "WaitIdle times out on a hung job");
+            require(w.Completed() == 0, "nothing finished");
+            require(!w.Shutdown(30ms), "Shutdown reports the hung job");
+            require(w.Shutdown(30ms), "a second Shutdown is a no-op");
+        } // destructor: thread already detached
+        *release = true;
+        for (int i = 0; i < 2000 && !*exited; ++i) std::this_thread::sleep_for(1ms);
+        require(*exited, "the detached job finished into its own state");
+    }
+    {
+        // Shutdown while idle joins at once; queued work is dropped.
+        AsyncWorker<int, int> w(nullptr, [](const int& x) { return x; }, nullptr);
+        require(w.Shutdown(1000ms), "an idle worker stops at once");
+    }
+}
+
 int main() {
     CadenceTests();
     PhaseTests();
     PacerTests();
+    AsyncPacerTests();
+    SlotTrackerTests();
+    AsyncWorkerTests();
     SidecarTests();
     std::puts("RIFE pacing and model tests passed");
 }

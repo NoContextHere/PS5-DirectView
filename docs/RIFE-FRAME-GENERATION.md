@@ -154,6 +154,20 @@ card's own USB delay. Controls still respond at the game's real frame rate.
 The RIFE card shows how long real frames wait right now ("Real frames wait ~N
 ms"). If responsiveness matters more than smoothness, turn RIFE off.
 
+**Where the work runs.** RIFE inference does not block the render thread. The
+render thread copies each new picture into RIFE's own textures (a GPU copy)
+and hands the pair to a worker thread, which runs pack, inference and unpack
+on the GPU and waits for it. Meanwhile the main loop keeps presenting, drawing
+the UI and taking capture frames; when the worker finishes, it signals an event
+the main loop waits on, and the midpoint is scheduled as above. If the result
+is not ready by the deadline (90% of the half interval after the picture
+arrived), the real frame goes out without it and the midpoint counts as
+late; a slow GPU therefore costs generated frames, never real-frame delay
+beyond that budget. The `fg` figure in the log's "render avg" line is only
+the render thread's share (copies and scheduling); RIFE's GPU time is the
+p50/p95/p99 in the RIFE card. The stage holds 8 frame-sized textures (about
+15 MB each at 1440p) so the GPU and the render thread never touch the same one at the same time.
+
 ### 4.1 Delay audio to match
 
 Because real frames wait, the HDMI audio passthrough would otherwise play
@@ -206,7 +220,7 @@ For a RIFE run the useful lines are, in order:
   VRAM ~N MB, N MB free`.
 * `Display refresh: N Hz` (from the renderer) and `Capture N fps, display N Hz:
   <cadence>` each time the cadence changes, with the pass-through reason.
-* `First generated frame: N ms GPU at WxH (padded WxH)`.
+* `First generated frame: N ms GPU at WxH (padded WxH), off the render thread`.
 * Every 30 s: generated / late / skipped / cuts, GPU p50/p95/p99, midpoint and
   real-frame delay, capture fps and display Hz.
 
@@ -339,10 +353,6 @@ capture resolution.
 
 * Only 2x (one generated frame per real frame, t = 0.5). The multiplier
   option shows 2x only.
-* Inference is synchronous on the render thread (the result decides what to
-  present). Making it asynchronous with an event the main loop waits on would
-  free the thread during inference; the capture thread is unaffected either
-  way.
 * The phase detector and scene-cut thresholds are starting values; tune them
   with real footage.
 * The 30-in-60 phase detector (`src/FramePhase.h`) is shared with the built-in
