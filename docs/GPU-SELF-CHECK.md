@@ -56,6 +56,9 @@ For each one it:
    is compared with the same picture drawn at the output size; RIFE gets the
    test picture as both frames and must return it unchanged. A model that
    produces garbage, NaNs or swapped channels shows up as `LOOKS WRONG`.
+   The same input is then run a second time, which DirectView replays as a
+   CUDA graph: the result has to match the first run, or the test fails. The
+   report notes how the runs were launched.
 3. **Times it**: 30 warm-up runs, then 300 timed runs one at a time (GPU time
    from CUDA events, exactly the network as DirectView runs it per frame),
    plus 100 runs queued back to back. GPU clocks, temperature and power are
@@ -87,6 +90,7 @@ shows the whole stage once it runs on a real signal.
 | `--device N` | CUDA device to test (default: the GPU driving the main display, like DirectView) |
 | `--no-pause` | don't wait for Enter at the end |
 | `--no-open` | don't open the report folder |
+| `--no-cuda-graph` | launch every run with plain `enqueueV3`, like `DIRECTVIEW_TRT_CUDA_GRAPH=0` in DirectView (run once with and once without to compare) |
 
 Exit code: 0 all tests ran, 1 at least one failed, 2 no usable NVIDIA GPU or
 driver, 64 bad command line.

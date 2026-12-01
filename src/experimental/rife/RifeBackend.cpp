@@ -127,6 +127,7 @@ public:
     void Enqueue() override { engine_.Enqueue(); }
     cudaStream_t Stream() const override { return engine_.Stream(); }
     std::string Name() const override { return name_; }
+    std::string LaunchMode() const override { return engine_.LaunchMode(); }
 
 private:
     dvtrt::TrtEngine engine_;
@@ -161,6 +162,13 @@ void BuildTensorRtEngine(const std::filesystem::path& onnx, const std::filesyste
     // RIFE at 2560x1472 needs a few hundred MB of activations (heavy models
     // more); 1 GiB of workspace leaves an 8 GB card room for capture and display.
     o.workspaceBytes = size_t(1) << 30;
+    // One timing cache per GPU + TensorRT version, shared by every RIFE model
+    // and size: layers already timed for another model or size aren't timed
+    // again, so later builds are quicker.
+    const auto gpu = dvtrt::QueryGpu(device);
+    o.timingCache = engine.parent_path() / (Sanitize(gpu.name) + "_sm" + std::to_string(gpu.computeMajor) +
+                                            std::to_string(gpu.computeMinor) + "_trt" + std::to_string(NV_TENSORRT_MAJOR) +
+                                            "." + std::to_string(NV_TENSORRT_MINOR) + ".timing.cache");
     if (m.dynamic) {
         // One exact size per engine: the fastest tactics for the live capture.
         const auto d = ImageDims(pw, ph);
