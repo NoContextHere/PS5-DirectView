@@ -5,15 +5,23 @@
 // D3D11 work before CUDA work on the stream, and cudaGraphicsUnmapResources()
 // orders the stream's CUDA work before any D3D11 work submitted afterwards.
 // That is the only sync used; there are no CPU readbacks or stream waits.
+//
+// Threads: every interop call here (register, unregister, map, unmap) holds
+// the D3D11 device's API lock (D3D11ApiLock.h). The driver uses the immediate
+// context inside those calls without locking it, and RIFE maps on its worker
+// thread while the render thread presents; unlocked, that corrupts the context
+// and hangs the GPU (TDR).
 
 #ifdef _WIN32
 
 #include "CudaUtil.h"
+#include "D3D11ApiLock.h"
 
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #include <cuda_d3d11_interop.h>
+#include <wrl/client.h>
 
 #include <vector>
 
@@ -39,16 +47,20 @@ public:
 
     ID3D11Texture2D* Texture() const { return texture_; }
     cudaGraphicsResource_t Resource() const { return resource_; }
+    // The texture's device API lock, held around every interop call.
+    ID3D11Multithread* ApiLock() const { return lock_.Get(); }
     bool Valid() const { return resource_ != nullptr; }
 private:
     void Release();
     ID3D11Texture2D* texture_ = nullptr; // not owned
     cudaGraphicsResource_t resource_ = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Multithread> lock_;
 };
 
 // Maps a set of registered textures for the lifetime of this object and
 // exposes each (mip 0) as a surface object for kernels.
 // Construct, enqueue CUDA work on `stream`, then let it go out of scope.
+// All textures must belong to the same D3D11 device.
 class MappedTextures {
 public:
     MappedTextures(std::vector<RegisteredTexture*> textures, cudaStream_t stream);
@@ -61,6 +73,7 @@ private:
     std::vector<cudaGraphicsResource_t> resources_;
     std::vector<cudaSurfaceObject_t> surfaces_;
     cudaStream_t stream_ = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Multithread> lock_; // the first texture's device
     bool mapped_ = false;
 };
 

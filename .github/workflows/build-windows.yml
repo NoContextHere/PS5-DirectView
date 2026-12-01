@@ -19,7 +19,7 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Build tests
-        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests RendererFrameGenerationTests SelfCheckTests CaptureModeTests --parallel
+        run: cmake --build build --config Release --target InputTests CryptoTests ExperimentalTests NireTests RifePacingTests FrameGenerationTests ModelCatalogTests RendererFrameGenerationTests SelfCheckTests CaptureModeTests D3D11InteropLockTests --parallel
 
       - name: Input tests
         run: build\Release\InputTests.exe
@@ -53,6 +53,11 @@ jobs:
 
       - name: GPU self-check report tests
         run: build\Release\SelfCheckTests.exe
+
+      # Every CUDA graphics interop call holds the D3D11 API lock, and the lock
+      # really excludes D3D11 calls on other threads (Basic Render Driver here).
+      - name: D3D11 interop lock tests
+        run: build\Release\D3D11InteropLockTests.exe
 
       - name: Upload exe
         uses: actions/upload-artifact@v7

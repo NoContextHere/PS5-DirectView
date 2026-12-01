@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.23)
-project(PS5DirectView VERSION 1.0.1 LANGUAGES C CXX)
+project(PS5DirectView VERSION 1.0.2 LANGUAGES C CXX)
 
 # DirectView is a Windows 10/11 x64 app (Direct3D 11, Media Foundation, Raw
 # Input). On other systems only the portable unit tests can be configured, so
@@ -217,6 +217,18 @@ target_include_directories(CaptureModeTests PRIVATE src)
 target_compile_features(CaptureModeTests PRIVATE cxx_std_20)
 if(PS5DV_WIN)
   target_compile_options(CaptureModeTests PRIVATE /W4 /EHsc /utf-8)
+endif()
+
+# CUDA graphics interop holds the D3D11 API lock: a source scan (portable) and,
+# on Windows, the lock itself on a real D3D11 device (no CUDA or GPU needed).
+add_executable(D3D11InteropLockTests EXCLUDE_FROM_ALL tests/D3D11InteropLockTests.cpp)
+target_include_directories(D3D11InteropLockTests PRIVATE src)
+target_compile_features(D3D11InteropLockTests PRIVATE cxx_std_20)
+target_compile_definitions(D3D11InteropLockTests PRIVATE DV_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(PS5DV_WIN)
+  target_compile_definitions(D3D11InteropLockTests PRIVATE ${PS5DV_WIN_DEFS})
+  target_compile_options(D3D11InteropLockTests PRIVATE /W4 /EHsc /utf-8 /permissive-)
+  target_link_libraries(D3D11InteropLockTests PRIVATE d3d11)
 endif()
 
 add_executable(FrameGenerationTests EXCLUDE_FROM_ALL tests/FrameGenerationTests.cpp)

@@ -79,9 +79,15 @@ All shared types are in `src/experimental/ExperimentalStage.h`:
   the stage can present a result without the render thread ever waiting for
   the GPU. RIFE uses it (`src/experimental/rife/RifeAsync.h`); the worker maps
   only stage-owned textures, and the render thread only reuses one after
-  every job that reads it has finished. The D3D11 device is multithread
-  protected, so CUDA interop calls on the worker are safe next to the render
-  thread's immediate-context work.
+  every job that reads it has finished. Multithread protection alone does
+  not make CUDA interop safe next to the render thread: the NVIDIA driver uses
+  the immediate context inside `cudaGraphicsMapResources` / `Unmap` /
+  `Register` / `Unregister` without taking the D3D11 lock, and the race
+  corrupted the context and hung the GPU in v1.0.1 (TDR,
+  `DXGI_ERROR_DEVICE_HUNG`). Every interop call therefore goes through
+  `dvtrt::RegisteredTexture` / `MappedTextures`, which hold the device's
+  `ID3D11Multithread` lock around it (`src/experimental/trt/D3D11ApiLock.h`);
+  `tests/D3D11InteropLockTests.cpp` fails if a call bypasses them.
 - `IFrameGenStage::WantsPhaseMeasurements()` / `OnPhaseMeasurement()`:
   while the stage asks for it, the renderer compares each capture frame with
   the previous one (`MeasurePhase`, D3D11, before any upscale stage) and
@@ -151,4 +157,5 @@ feature. To add an option: add the field to the settings struct (with a
   median / P95 / P99, not averages.
 - The renderer is D3D11 on one immediate context. CUDA work must synchronise
   with it explicitly (keyed mutex or CUDA-D3D11 interop map/unmap), never with
-  CPU readbacks.
+  CPU readbacks, and interop calls must hold the D3D11 API lock (use
+  `dvtrt::RegisteredTexture` / `MappedTextures`, never the CUDA calls directly).
