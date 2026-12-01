@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.23)
-project(PS5DirectView VERSION 1.4.0 LANGUAGES C CXX)
+project(PS5DirectView VERSION 1.0.0 LANGUAGES C CXX)
 
 # DirectView is a Windows 10/11 x64 app (Direct3D 11, Media Foundation, Raw
 # Input). On other systems only the portable unit tests can be configured, so

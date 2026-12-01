@@ -1,11 +1,12 @@
 # PS5 DirectView v0.9.0 (pre-release)
 
-> **Pre-release, superseded by v1.4.0.** This is the first v1.4.0 release
-> candidate, built on 30 November 2026 from the same code (commit e5563cd) and
-> renamed v0.9.0 so that **v1.4.0 is the first full release**. v1.4.0 has
+> **Pre-release, superseded by v1.0.0.** This is the first release
+> candidate, built on 30 November 2026 as "v1.4.0" (commit e5563cd) and
+> renamed v0.9.0 so that **v1.0.0 is the first full release**. v1.0.0 has
 > everything here plus the GPU self-check, RIFE running off the render thread,
-> the optional audio delay for RIFE and 30 fps detection for the built-in
-> interpolator. Get v1.4.0 unless you need this exact build.
+> the optional audio delay for RIFE, 30 fps detection for the built-in
+> interpolator and the code-review fixes. Get v1.0.0 unless you need this exact
+> build.
 
 > **NIRE and RIFE have never run on a real NVIDIA GPU.** They are compiled with
 > CUDA 13.5 and TensorRT 11.5 and pass their CPU-side tests, but the build
@@ -34,4 +35,4 @@ Each zip has a `.sha256` file next to it. Windows 10 or 11, x64.
   (F9 opens the folder).
 - **Windows only.** The macOS port was removed.
 
-The full list is in the v1.4.0 release notes.
+The full list is in the v1.0.0 release notes.
