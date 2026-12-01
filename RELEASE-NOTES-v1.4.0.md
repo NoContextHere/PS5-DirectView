@@ -52,6 +52,9 @@ first run takes roughly 5 to 15 minutes (docs/GPU-SELF-CHECK.md).
 - RIFE runs on its own GPU worker thread, so the render thread never waits
   for it. If a generated frame isn't ready in time, the real frame goes out
   without it: a slow GPU costs generated frames, never extra delay.
+- The 30 fps detection is measured on the capture before NIRE, by the same
+  check the built-in interpolator uses, so RIFE does less work per frame and
+  needs about 44 MB less video memory at 1440p.
 - Optional **Delay audio to match** (RIFE card, off by default) holds the
   HDMI audio back by exactly as long as RIFE holds the picture, so sound
   stays in sync. It follows the delay smoothly while RIFE runs.
@@ -81,9 +84,22 @@ first run takes roughly 5 to 15 minutes (docs/GPU-SELF-CHECK.md).
   model is included only as a training config (`tools/models/configs`): it is
   too slow to train without a GPU.
 
+**NIRE and RIFE together**
+- From the second frame on, each network runs as one recorded CUDA graph
+  instead of launching every layer from the CPU, which saves CPU time and the
+  gaps between layers. If the GPU or driver refuses, that model falls back to
+  the normal way on its own and the log says why; setting the environment
+  variable `DIRECTVIEW_TRT_CUDA_GRAPH=0` turns it off.
+- All RIFE models share one TensorRT timing cache, so engine builds after the
+  first one are faster. A damaged timing cache is replaced instead of ignored.
+- An unexpected NIRE error now switches NIRE off with a message (like RIFE)
+  instead of closing DirectView.
+
 **GPU self-check** (NVIDIA download)
 - `PS5DirectView-SelfCheck.exe` builds, checks and times the default NIRE and
-  RIFE models on your GPU and writes a report (see Downloads above).
+  RIFE models on your GPU and writes a report (see Downloads above). It also
+  checks that the CUDA graph gives the same picture as a normal run, and
+  `--no-cuda-graph` times it without.
 
 **Everything else**
 - The shader-based 30-in-60 interpolator (F7) now finds 30 fps games in a
@@ -101,6 +117,11 @@ first run takes roughly 5 to 15 minutes (docs/GPU-SELF-CHECK.md).
   converter and one shared JSON reader instead of several copies (model files
   are now read more strictly, with a clear reason when one is wrong).
 - Both downloads include every guide in `docs\`.
+- Works when your Windows user name (and so `%LOCALAPPDATA%`) or a model's
+  folder has characters outside your system's language, such as Polish or
+  Cyrillic letters on an English Windows.
+- An unexpected audio error ends that audio pass and retries after a second
+  instead of closing DirectView.
 - **Windows only.** The macOS port could not be built or tested any more and
   has been removed. v1.3.0 is the last version of this build with it; the
   original DirectView by babymonie still has its own macOS port.
